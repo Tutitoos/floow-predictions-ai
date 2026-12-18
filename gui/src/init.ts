@@ -1,6 +1,6 @@
 import plugin from "@opencode/plugin"
+import { createGhostController } from "../../src/core/controller"
 import { parseLatest, parseRpcEvent } from "../../src/core/rpc-event"
-import { createGhostController } from "./controller"
 
 const RPC_ID = "floow-predictions-ai"
 

@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test"
-import { createGhostController, type GhostIO } from "../gui/src/controller"
+import { createGhostController, type GhostIO } from "../src/core/controller"
 import type { Suggestion } from "../src/core/types"
 
 function setup(

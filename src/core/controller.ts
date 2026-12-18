@@ -1,6 +1,6 @@
-import { decideGhost } from "../../src/core/ghost"
-import type { ClientEvent } from "../../src/core/rpc-event"
-import type { Suggestion } from "../../src/core/types"
+import { decideGhost } from "./ghost"
+import type { ClientEvent } from "./rpc-event"
+import type { Suggestion } from "./types"
 
 export interface GhostIO {
 	text(): string
@@ -15,7 +15,7 @@ export interface GhostIO {
 	): Promise<Suggestion | undefined>
 }
 
-// Holds the suggestion of the routed session only. Every input is re-evaluated through
+// Shared by the desktop and TUI clients. Holds the suggestion of the routed session only. Every input is re-evaluated through
 // `decideGhost`; the host's own ghost is cleared whenever the answer is "no".
 export function createGhostController(io: GhostIO) {
 	let current: { serverID: string; suggestion: Suggestion } | undefined
@@ -122,6 +122,7 @@ export function createGhostController(io: GhostIO) {
 			}
 			if (my === token && s) apply(r.serverID, s)
 		},
+		hasSuggestion: () => current !== undefined,
 		canAccept: () => shown !== undefined && wanted() === shown,
 		accept() {
 			const t = wanted()
