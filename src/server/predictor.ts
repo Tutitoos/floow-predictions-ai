@@ -1,0 +1,262 @@
+import { setTimeout as sleep } from "node:timers/promises"
+import { runChain } from "../core/chain"
+import { buildPrompt } from "../core/prompt"
+import { parseSuggestion } from "../core/sanitize"
+import { buildTranscript } from "../core/transcript"
+import {
+	claimGlobal,
+	releaseGlobal,
+	SuggestionStore,
+	TurnGate,
+} from "../core/turns"
+import type { ModelRef, Options, Suggestion, Turn } from "../core/types"
+
+export type HostEvent = {
+	type: string
+	sessionID?: string
+	directory?: string
+}
+
+export interface Host {
+	directory: string
+	events(signal: AbortSignal): AsyncIterable<HostEvent>
+	sessionDirectory(
+		sessionID: string,
+		signal: AbortSignal,
+	): Promise<string | undefined>
+	context(sessionID: string, signal: AbortSignal): Promise<Turn[]>
+	generate(
+		prompt: string,
+		model: ModelRef,
+		signal: AbortSignal,
+	): Promise<string>
+	emit(name: "suggestion", data: Suggestion): Promise<void>
+	emit(name: "cleared", data: { sessionID: string }): Promise<void>
+	log(
+		level: "debug" | "warn",
+		msg: string,
+		meta?: Record<string, string | number | boolean>,
+	): void
+}
+
+export interface Predictor {
+	latest(sessionID: string): Suggestion | undefined
+	stop(): void
+	/** Test hook: resolves once no per-session work is in flight. */
+	idle(): Promise<void>
+}
+
+const CLEAR_EVENTS: ReadonlySet<string> = new Set([
+	"session.execution.started",
+	"session.deleted",
+	"session.compaction.started",
+	"session.revert.staged",
+	"session.revert.committed",
+])
+const MAX_IN_FLIGHT = 8
+const MAX_TURN_COUNTERS = 1000
+
+// Process-wide cap on generations. Excess runs wait in FIFO order; an aborted waiter leaves the queue.
+class Slots {
+	private used = 0
+	private readonly waiting: Array<() => void> = []
+
+	constructor(private readonly max: number) {}
+
+	async acquire(signal: AbortSignal): Promise<boolean> {
+		if (signal.aborted) return false
+		if (this.used < this.max) {
+			this.used++
+			return true
+		}
+		const { promise, resolve } = Promise.withResolvers<boolean>()
+		const grant = () => {
+			signal.removeEventListener("abort", onAbort)
+			resolve(true) // the slot is handed over: `used` stays counted
+		}
+		const onAbort = () => {
+			const i = this.waiting.indexOf(grant)
+			if (i >= 0) this.waiting.splice(i, 1)
+			resolve(false)
+		}
+		this.waiting.push(grant)
+		signal.addEventListener("abort", onAbort, { once: true })
+		return promise
+	}
+
+	release(): void {
+		const next = this.waiting.shift()
+		if (next) next()
+		else this.used--
+	}
+}
+
+const errName = (e: unknown): string => (e instanceof Error ? e.name : typeof e)
+
+export function startPredictor(host: Host, options: Options): Predictor {
+	const store = new SuggestionStore()
+	if (!options.enabled)
+		return { latest: () => undefined, stop() {}, idle: async () => {} }
+
+	const gate = new TurnGate()
+	const slots = new Slots(MAX_IN_FLIGHT)
+	const loop = new AbortController()
+	const chains = new Map<string, Promise<void>>()
+	const counters = new Map<string, number>()
+
+	const log: Host["log"] = (level, msg, meta) => {
+		if (level === "debug" && !options.debug) return
+		try {
+			host.log(level, msg, meta)
+		} catch {}
+	}
+	const warn = (msg: string, e: unknown, signal?: AbortSignal) => {
+		if (signal?.aborted) return
+		log("warn", msg, { error: errName(e) })
+	}
+
+	// Per-session FIFO: a new turn starts only after the previous run released its claim.
+	const enqueue = (sessionID: string, fn: () => Promise<void>) => {
+		const p = (chains.get(sessionID) ?? Promise.resolve()).then(fn)
+		chains.set(sessionID, p)
+		void p.finally(() => {
+			if (chains.get(sessionID) === p) chains.delete(sessionID)
+		})
+	}
+
+	const nextTurn = (sessionID: string): number => {
+		const turn = (counters.get(sessionID) ?? 0) + 1
+		counters.delete(sessionID)
+		counters.set(sessionID, turn)
+		if (counters.size > MAX_TURN_COUNTERS) {
+			const oldest = counters.keys().next()
+			if (!oldest.done) counters.delete(oldest.value)
+		}
+		return turn
+	}
+
+	async function generateFor(
+		sessionID: string,
+		turn: number,
+		token: number,
+		signal: AbortSignal,
+	): Promise<void> {
+		const turns = await host.context(sessionID, signal)
+		const transcript = buildTranscript(turns, options)
+		if (transcript === "") {
+			log("debug", "outcome", { outcome: "no-context", turn })
+			return
+		}
+		const prompt = buildPrompt(transcript, options.maxSuggestionChars)
+		const result = await runChain(
+			options.models,
+			(model, s) => host.generate(prompt, model, s),
+			(raw) => parseSuggestion(raw, options.maxSuggestionChars),
+			{ timeoutMs: options.timeoutMs, signal },
+		)
+		const last = result.attempts.at(-1)
+		const ms = Math.round(result.attempts.reduce((t, a) => t + a.ms, 0))
+		const model = result.model ?? last?.model
+		// runChain can still return text when generate settles in the tick the signal aborts.
+		const current = gate.isCurrent(sessionID, token) && !signal.aborted
+		const text = current ? result.text : undefined
+		log("debug", "outcome", {
+			outcome:
+				result.text !== undefined && !current
+					? "stale"
+					: (last?.outcome ?? "aborted"),
+			model: model ? `${model.providerID}/${model.id}` : "none",
+			ms,
+			chars: text?.length ?? 0,
+			turn,
+		})
+		if (text === undefined) return
+		const suggestion = { sessionID, turn, text }
+		store.set(suggestion)
+		await host.emit("suggestion", suggestion)
+	}
+
+	async function run(
+		event: HostEvent,
+		sessionID: string,
+		turn: number,
+		token: number,
+		signal: AbortSignal,
+	): Promise<void> {
+		try {
+			if (signal.aborted) return
+			const dir =
+				event.directory ?? (await host.sessionDirectory(sessionID, signal))
+			if (dir !== host.directory) return
+			if (!(await slots.acquire(signal))) return
+			try {
+				if (!claimGlobal(sessionID)) return
+				try {
+					await generateFor(sessionID, turn, token, signal)
+				} finally {
+					releaseGlobal(sessionID)
+				}
+			} finally {
+				slots.release()
+			}
+		} catch (e) {
+			warn("turn failed", e, signal)
+		} finally {
+			gate.finish(sessionID, token)
+		}
+	}
+
+	const clear = (event: HostEvent, sessionID: string) => {
+		const known = counters.has(sessionID) || store.get(sessionID) !== undefined
+		gate.cancel(sessionID)
+		store.delete(sessionID)
+		if (event.type === "session.deleted") counters.delete(sessionID)
+		if (!known) return
+		enqueue(sessionID, async () => {
+			try {
+				await host.emit("cleared", { sessionID })
+			} catch (e) {
+				warn("emit failed", e, loop.signal)
+			}
+		})
+	}
+
+	const dispatch = (event: HostEvent) => {
+		const sessionID = event.sessionID
+		if (typeof sessionID !== "string" || sessionID === "") return
+		if (CLEAR_EVENTS.has(event.type)) return clear(event, sessionID)
+		if (event.type !== "session.execution.succeeded") return
+		if (event.directory !== undefined && event.directory !== host.directory)
+			return
+		const turn = nextTurn(sessionID)
+		const { token, signal } = gate.start(sessionID) // aborts the previous run right away
+		enqueue(sessionID, () => run(event, sessionID, turn, token, signal))
+	}
+
+	void (async () => {
+		try {
+			for await (const event of host.events(loop.signal)) {
+				try {
+					dispatch(event)
+				} catch (e) {
+					warn("event failed", e)
+				}
+			}
+			if (!loop.signal.aborted) log("warn", "event stream ended")
+		} catch (e) {
+			warn("event stream failed", e, loop.signal)
+		}
+	})()
+
+	return {
+		latest: (sessionID) => store.get(sessionID),
+		stop() {
+			loop.abort()
+			gate.cancelAll()
+		},
+		async idle() {
+			await sleep(0) // let queued events reach dispatch
+			while (chains.size > 0) await Promise.all([...chains.values()])
+		},
+	}
+}
