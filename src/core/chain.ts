@@ -50,28 +50,37 @@ function failure(
 		: { reason }
 }
 
-/** Tries models in order until one yields an acceptable suggestion. Never rejects. */
+// A slow model keeps running while the next one starts, so neither blocks the other.
+const MAX_PARALLEL = 2
+
+type Settled = { text: string | undefined; model: ModelRef }
+
+/**
+ * Tries models in order until one yields an acceptable suggestion. Never rejects.
+ * With `hedgeMs`, a model still pending after that long is not cut: the next model
+ * starts beside it (at most MAX_PARALLEL in flight) and the first acceptable text wins.
+ * A failed attempt starts the next model immediately. `deadline` bounds everything.
+ */
 export async function runChain(
 	models: readonly ModelRef[],
 	generate: Generate,
 	accept: (raw: string) => string | undefined,
 	deadline: AbortSignal,
-	attemptMs?: number,
+	hedgeMs?: number,
 ): Promise<{ text?: string; model?: ModelRef; attempts: Attempt[] }> {
 	const attempts: Attempt[] = []
-	for (const model of models) {
-		if (deadline.aborted) break
-		// The last model can use any time saved by earlier failures.
-		const signal =
-			attemptMs !== undefined && attempts.length < models.length - 1
-				? AbortSignal.any([deadline, AbortSignal.timeout(attemptMs)])
-				: deadline
+	const stop = new AbortController()
+	const signal = AbortSignal.any([deadline, stop.signal])
+	const pending = new Set<Promise<Settled>>()
+	let next = 0
+
+	const attemptOne = async (attempt: Attempt): Promise<Settled> => {
+		const { model } = attempt
 		const start = performance.now()
 		const { promise: aborted, reject } = Promise.withResolvers<never>()
 		const onAbort = () => reject(signal.reason)
 		signal.addEventListener("abort", onAbort, { once: true })
 		aborted.catch(() => {}) // no unhandled rejection when generate wins
-		const attempt: Attempt = { model, outcome: "error", ms: 0 }
 		let text: string | undefined
 		try {
 			// Race so a provider call that ignores the signal cannot hang the chain.
@@ -91,8 +100,52 @@ export async function runChain(
 			signal.removeEventListener("abort", onAbort)
 		}
 		attempt.ms = performance.now() - start
-		attempts.push(attempt)
-		if (text !== undefined) return { text, model, attempts }
+		return { text, model }
 	}
-	return { attempts }
+
+	const launch = () => {
+		const model = models[next++]
+		if (!model) return
+		const attempt: Attempt = { model, outcome: "error", ms: 0 }
+		attempts.push(attempt) // launch order, filled in as each attempt settles
+		const p: Promise<Settled> = attemptOne(attempt).finally(() =>
+			pending.delete(p),
+		)
+		pending.add(p)
+	}
+
+	if (deadline.aborted) return { attempts }
+	launch()
+	let launchNow = false
+	let winner: { text: string; model: ModelRef } | undefined
+	while (true) {
+		const canLaunch =
+			next < models.length && pending.size < MAX_PARALLEL && !signal.aborted
+		if (canLaunch && launchNow) {
+			launchNow = false
+			launch()
+			continue
+		}
+		launchNow = false
+		if (pending.size === 0) break
+		const racers: Promise<Settled | "hedge">[] = [...pending]
+		const hedge = Promise.withResolvers<"hedge">()
+		const timer =
+			canLaunch && hedgeMs !== undefined
+				? setTimeout(hedge.resolve, hedgeMs, "hedge")
+				: undefined
+		if (timer) racers.push(hedge.promise)
+		const first = await Promise.race(racers)
+		clearTimeout(timer)
+		if (first === "hedge") launchNow = true
+		else if (first.text !== undefined) {
+			winner = { text: first.text, model: first.model }
+			break
+		} else launchNow = true
+	}
+	stop.abort()
+	await Promise.allSettled([...pending]) // losers record their aborted attempts
+	return winner
+		? { text: winner.text, model: winner.model, attempts }
+		: { attempts }
 }

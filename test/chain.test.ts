@@ -96,6 +96,76 @@ test("already aborted signal makes no attempt", async () => {
 	expect(calls).toBe(0)
 })
 
+test("a slow model is not cut: the next one starts beside it and the first answer wins", async () => {
+	const seen: Record<string, AbortSignal> = {}
+	const r = await runChain(
+		[a, b],
+		(m, s) => {
+			seen[m.id] = s
+			return m.id === "a"
+				? new Promise<string>(() => {})
+				: new Promise((ok) => setTimeout(ok, 15, "rapido"))
+		},
+		accept,
+		AbortSignal.timeout(500),
+		20,
+	)
+	expect(r.text).toBe("rapido")
+	expect(r.model).toEqual(b)
+	expect(r.attempts.map((t) => t.model.id)).toEqual(["a", "b"])
+	expect(seen.a?.aborted).toBe(true)
+})
+
+test("a slow model can still win after the next one has started", async () => {
+	const r = await runChain(
+		[a, b],
+		(m) => new Promise((ok) => setTimeout(ok, m.id === "a" ? 40 : 200, m.id)),
+		accept,
+		AbortSignal.timeout(500),
+		10,
+	)
+	expect(r.text).toBe("a")
+	expect(r.model).toEqual(a)
+	expect(outcomes(r)).toEqual(["ok", "error"])
+})
+
+test("a failure while hedging starts the next model without waiting", async () => {
+	const c: ModelRef = { providerID: "p", id: "c" }
+	const t0 = performance.now()
+	const r = await runChain(
+		[a, b, c],
+		async (m) => {
+			if (m.id === "a") return new Promise<string>(() => {})
+			if (m.id === "b") throw new Error("429")
+			return "tercero"
+		},
+		accept,
+		AbortSignal.timeout(500),
+		30,
+	)
+	expect(r.text).toBe("tercero")
+	expect(performance.now() - t0).toBeLessThan(200)
+})
+
+test("never more than two models in flight", async () => {
+	const c: ModelRef = { providerID: "p", id: "c" }
+	let live = 0
+	let peak = 0
+	await runChain(
+		[a, b, c],
+		async () => {
+			peak = Math.max(peak, ++live)
+			await new Promise((ok) => setTimeout(ok, 60))
+			live--
+			return "NONE"
+		},
+		accept,
+		AbortSignal.timeout(500),
+		5,
+	)
+	expect(peak).toBe(2)
+})
+
 test("all failing yields no text", async () => {
 	const r = await run(async () => {
 		throw new Error("x")

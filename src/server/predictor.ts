@@ -173,6 +173,7 @@ export function startPredictor(host: Host, options: Options): Predictor {
 		)
 		// If every model is cooling down, probe them all rather than predict nothing.
 		const models = usable.length > 0 ? usable : options.models
+		const startedAt = performance.now()
 		const result = await runChain(
 			models,
 			(model, s) => host.generate(prompt, model, s),
@@ -198,15 +199,17 @@ export function startPredictor(host: Host, options: Options): Predictor {
 			}
 		}
 		const last = result.attempts.at(-1)
-		const ms = Math.round(result.attempts.reduce((t, a) => t + a.ms, 0))
+		const ms = Math.round(performance.now() - startedAt)
 		const model = result.model ?? last?.model
 		// runChain can still return text when generate settles in the tick the signal aborts.
 		const current = gate.isCurrent(sessionID, token) && !signal.aborted
 		const text = current ? result.text : undefined
 		log("debug", "outcome", {
 			outcome:
-				result.text !== undefined && !current
-					? "stale"
+				result.text !== undefined
+					? current
+						? "ok"
+						: "stale"
 					: (last?.outcome ?? "aborted"),
 			model: model ? `${model.providerID}/${model.id}` : "none",
 			ms,
