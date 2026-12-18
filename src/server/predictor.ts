@@ -169,6 +169,19 @@ export function startPredictor(host: Host, options: Options): Predictor {
 			signal,
 			Math.floor(options.timeoutMs / options.models.length),
 		)
+		if (options.debug) {
+			for (const [index, attempt] of result.attempts.entries()) {
+				log("debug", "attempt", {
+					turn,
+					index: index + 1,
+					model: `${attempt.model.providerID}/${attempt.model.id}`,
+					ms: Math.round(attempt.ms),
+					outcome: attempt.outcome,
+					...(attempt.reason && { reason: attempt.reason }),
+					...(attempt.status && { status: attempt.status }),
+				})
+			}
+		}
 		const last = result.attempts.at(-1)
 		const ms = Math.round(result.attempts.reduce((t, a) => t + a.ms, 0))
 		const model = result.model ?? last?.model

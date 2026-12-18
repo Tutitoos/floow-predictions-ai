@@ -50,7 +50,7 @@ Invalid values produce a warning on stderr and fall back to the default. Numbers
 
 With `enabled: false` no generation happens; the RPC method still answers with an empty suggestion.
 
-`debug: true` adds debug log lines (outcome per turn). It never adds transcript or suggestion text.
+`debug: true` logs each model attempt in order (turn, index, model, elapsed milliseconds, outcome, and when available a normalized reason and HTTP status), then the turn outcome. Raw provider errors, transcripts and suggestions are never included.
 
 ## Model chain
 
@@ -78,7 +78,7 @@ Other measures:
 - The transcript is wrapped in `<transcript>` tags and the prompt tells the model it is untrusted data. Fence tags inside the transcript are broken so it cannot close the fence.
 - Model output is reduced to one clean line (ANSI, control and bidi characters removed, wrapping quotes and a `User:` prefix removed) and cut at `maxSuggestionChars`.
 - Nothing is submitted automatically. Tab only inserts text into the composer.
-- Logs go to stderr and contain only model, outcome, latency, and lengths, never transcript or suggestion text.
+- Logs go to stderr and contain metadata only, never transcript or suggestion text.
 
 ## Limits
 

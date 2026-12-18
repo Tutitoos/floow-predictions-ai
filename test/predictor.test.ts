@@ -501,6 +501,47 @@ test("a generate that resolves in the tick its signal aborts is stale: nothing e
 	expect(line?.meta).toMatchObject({ outcome: "stale", chars: 0 })
 })
 
+test("debug explains each fallback without leaking provider or prompt text", async () => {
+	const f = fakeHost({
+		generate: async (_, model) => {
+			if (model.id === "a")
+				throw new Error("secret", {
+					cause: {
+						reason: "rate_limit",
+						status: 429,
+						message:
+							"Quota exceeded: generate_content_free_tier_requests secret",
+					},
+				})
+			if (model.id === "b") throw { reason: "secret", message: "secret" }
+			if (model.id === "c") return "NONE"
+			return "secret"
+		},
+	})
+	const models = ["a", "b", "c", "d"].map((id) => ({ providerID: "p", id }))
+	const p = start(f.host, opts({ models }))
+	f.push(ok("trace", "/a"))
+	await p.idle()
+	const attempts = f.logs.filter((l) => l.msg === "attempt")
+	expect(attempts.map((l) => l.meta)).toMatchObject([
+		{ model: "p/a", outcome: "error", reason: "free_tier_quota", status: 429 },
+		{ model: "p/b", outcome: "error", reason: "unknown" },
+		{ model: "p/c", outcome: "empty", reason: "none" },
+		{ model: "p/d", outcome: "ok", ms: expect.any(Number) },
+	])
+	expect(JSON.stringify(f.logs)).not.toContain("secret")
+})
+
+test("debug off keeps failed attempts silent", async () => {
+	const f = fakeHost({
+		generate: async () => Promise.reject(new Error("secret")),
+	})
+	const p = start(f.host, opts({ debug: false }))
+	f.push(ok("silent", "/a"))
+	await p.idle()
+	expect(f.logs).toEqual([])
+})
+
 test("logs carry outcome, model, ms and lengths but never transcript or suggestion text", async () => {
 	const f = fakeHost({ generate: async () => "use pytest, obviously" })
 	const p = start(f.host)
