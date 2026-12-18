@@ -21,6 +21,11 @@ test("parseSuggestion drops Unicode line separators", () => {
 	expect(parseSuggestion("a\u2029b", 200)).toBe("ab")
 })
 
+test("parseSuggestion never cuts an emoji in half", () => {
+	expect(parseSuggestion("😀😀", 3)).toBe("😀")
+	expect(parseSuggestion("ok 😀😀", 5)).toBe("ok")
+})
+
 test("parseSuggestion drops a lone quote", () => {
 	for (const q of ['"', "'", "`", "«"])
 		expect(parseSuggestion(q, 200)).toBeUndefined()

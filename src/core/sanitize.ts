@@ -31,6 +31,8 @@ export function parseSuggestion(
 		const cut = s.slice(0, maxChars)
 		const sp = cut.lastIndexOf(" ")
 		s = (sp > 0 ? cut.slice(0, sp) : cut).trimEnd()
+		// A cut inside an emoji leaves a lone high surrogate; drop it.
+		if (/[\uD800-\uDBFF]$/.test(s)) s = s.slice(0, -1)
 	}
 	return s
 }

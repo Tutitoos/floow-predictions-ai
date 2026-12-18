@@ -1,6 +1,9 @@
 {
 	"name": "floow-predictions-ai",
 	"version": "0.0.0",
+	"description": "OpenCode plugin that suggests your next message as ghost text (Tab to accept) using a fast model fallback chain",
+	"license": "MIT",
+	"repository": "github:Tutitoos/floow-predictions-ai",
 	"type": "module",
 	"exports": {
 		".": "./src/index.ts",
