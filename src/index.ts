@@ -9,6 +9,7 @@ const variants: Record<string, string> = {
 	"google/gemini-2.5-flash-lite": "none",
 	"google/gemini-3-flash-preview": "minimal",
 	"openai/gpt-6.1-terra-fast": "none",
+	"claude-agent/haiku": "low",
 }
 
 const EVENT_TYPES = [

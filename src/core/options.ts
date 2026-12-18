@@ -25,6 +25,7 @@ const defaultModels: ModelRef[] = [
 	freezeModel({ providerID: "google", id: "gemini-2.5-flash-lite" }),
 	freezeModel({ providerID: "google", id: "gemini-3-flash-preview" }),
 	freezeModel({ providerID: "openai", id: "gpt-6.1-terra-fast" }),
+	freezeModel({ providerID: "claude-agent", id: "haiku" }),
 ]
 Object.freeze(defaultModels)
 

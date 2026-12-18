@@ -174,6 +174,26 @@ test("quota failure then a stalled Gemini still leave time for Terra Fast", asyn
 	expect(p.latest("fallback")?.text).toBe("pytest")
 })
 
+test("Haiku is tried last when Terra also returns no suggestion", async () => {
+	const tried: string[] = []
+	const f = fakeHost({
+		generate: async (_, model) => {
+			tried.push(`${model.providerID}/${model.id}`)
+			return model.id === "haiku" ? "pytest" : "NONE"
+		},
+	})
+	const p = start(f.host, DEFAULTS)
+	f.push(ok("last-resort", "/a"))
+	await p.idle()
+	expect(tried).toEqual([
+		"google/gemini-2.5-flash-lite",
+		"google/gemini-3-flash-preview",
+		"openai/gpt-6.1-terra-fast",
+		"claude-agent/haiku",
+	])
+	expect(p.latest("last-resort")?.text).toBe("pytest")
+})
+
 test("context fetching spends the same deadline as prediction", async () => {
 	const f = fakeHost({
 		context: async () => {
