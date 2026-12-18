@@ -17,7 +17,7 @@
 		"check": "tsc --noEmit && tsc -p gui --noEmit && biome check .",
 		"test": "bun test",
 		"build:gui": "bun build gui/src/init.ts --format=cjs --external @opencode/plugin --outfile gui/init.js",
-		"prepack": "bun run build:gui",
+		"prepare": "bun run build:gui",
 		"bench": "bun bench/core.ts"
 	},
 	"devDependencies": {

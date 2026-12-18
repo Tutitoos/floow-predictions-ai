@@ -17,7 +17,7 @@ const PATTERNS: readonly (readonly [RegExp, string])[] = [
 	[/xox[abprs]-[A-Za-z0-9-]{10,}/g, REDACTED],
 	[/(Bearer\s+)[A-Za-z0-9._~+/-]{16,}=*/g, `$1${REDACTED}`],
 	[
-		/(?<![\w-])([\w-]*(?:password|passwd|secret|token|api[_-]?key))"?\s*[:=]\s*(?:"[^"]*"|'[^']*'|\S+)/gi,
+		/(?<![\w-])([\w-]*(?:password|passwd|secret|token|api[_-]?key))["']?\s*[:=]\s*(?:"[^"]*"|'[^']*'|\S+)/gi,
 		`$1=${REDACTED}`,
 	],
 ]

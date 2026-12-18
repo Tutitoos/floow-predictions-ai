@@ -15,3 +15,13 @@ test("parseSuggestion", () => {
 	expect(parseSuggestion("uno dos tres cuatro", 12)).toBe("uno dos")
 	expect(parseSuggestion("x".repeat(300), 200)?.length).toBe(200)
 })
+
+test("parseSuggestion drops Unicode line separators", () => {
+	expect(parseSuggestion("hello\u2028rm -rf /", 200)).toBe("hellorm -rf /")
+	expect(parseSuggestion("a\u2029b", 200)).toBe("ab")
+})
+
+test("parseSuggestion drops a lone quote", () => {
+	for (const q of ['"', "'", "`", "«"])
+		expect(parseSuggestion(q, 200)).toBeUndefined()
+})

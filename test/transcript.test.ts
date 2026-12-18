@@ -53,6 +53,9 @@ test("redacts quoted and prefixed credentials", () => {
 	expect(redactSecrets('{"password": "my secret pass", "a": 1}')).toBe(
 		'{"password=[REDACTED], "a": 1}',
 	)
+	expect(redactSecrets("{'password': 'hunter2', 'a': 1}")).toBe(
+		"{'password=[REDACTED], 'a': 1}",
+	)
 })
 
 // Sizes chosen so a quadratic regex would take seconds; linear takes milliseconds.

@@ -77,6 +77,22 @@ export function createGhostController(io: GhostIO) {
 		refresh()
 	}
 
+	async function routeChanged() {
+		const my = ++token
+		current = undefined
+		floor = 0
+		clear()
+		const r = io.routed()
+		if (!r) return
+		let s: Suggestion | undefined
+		try {
+			s = await io.fetchLatest(r.serverID, r.sessionID)
+		} catch {
+			return
+		}
+		if (my === token && s) apply(r.serverID, s)
+	}
+
 	return {
 		onEvent(e: ClientEvent) {
 			if (e.kind === "suggestion") return apply(e.serverID, e.suggestion)
@@ -95,7 +111,7 @@ export function createGhostController(io: GhostIO) {
 		// A reconnect may follow a server restart, which resets turn counters.
 		onReconnected() {
 			consumed.clear()
-			return this.onRouteChanged()
+			return routeChanged()
 		},
 		// The host drops its ghost on any edit; repaint only if it is still wanted.
 		onTextChanged() {
@@ -107,21 +123,7 @@ export function createGhostController(io: GhostIO) {
 			}
 		},
 		// Also the entry point for a reconnect: stale ghosts never survive it.
-		async onRouteChanged() {
-			const my = ++token
-			current = undefined
-			floor = 0
-			clear()
-			const r = io.routed()
-			if (!r) return
-			let s: Suggestion | undefined
-			try {
-				s = await io.fetchLatest(r.serverID, r.sessionID)
-			} catch {
-				return
-			}
-			if (my === token && s) apply(r.serverID, s)
-		},
+		onRouteChanged: routeChanged,
 		// Fail-closed exit for a client that can no longer trust its editor: forget the suggestion
 		// and its turn so neither Tab nor a refetch can bring it back.
 		drop() {

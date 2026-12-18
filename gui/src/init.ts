@@ -30,16 +30,21 @@ module.exports = plugin.defineWindow((ctx) => {
 		},
 	})
 
+	// Async entry points reject only when host getters throw: fail closed.
+	const quiet = (p: Promise<void>) => {
+		p.catch(() => {})
+	}
+
 	Server.OnEvent(`rpc.${RPC_ID}.`, { server: "*" }).Connect((e) => {
 		const ev = parseRpcEvent(e, e.serverId)
 		if (ev) controller.onEvent(ev)
 	})
 	Composer.TextChanged.Connect(() => controller.onTextChanged())
 	Composer.FocusChanged.Connect(() => controller.onFocusChanged())
-	Sessions.RoutedChanged.Connect(() => controller.onRouteChanged())
+	Sessions.RoutedChanged.Connect(() => quiet(controller.onRouteChanged()))
 	// A reconnect may follow a server restart: drop stale ghosts and ask again.
 	Server.Connected.Connect((up) => {
-		if (up) controller.onReconnected()
+		if (up) quiet(controller.onReconnected())
 	})
 
 	// Disabled commands turn their keybind off, so Tab reaches the composer normally.
@@ -53,5 +58,5 @@ module.exports = plugin.defineWindow((ctx) => {
 		run: () => (controller.accept() ? undefined : false),
 	})
 
-	controller.onRouteChanged()
+	quiet(controller.onRouteChanged())
 })

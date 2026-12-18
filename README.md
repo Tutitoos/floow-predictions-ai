@@ -100,4 +100,4 @@ bun run bench      # core pipeline latency; fails if p99 >= 1000 us
 bun run build:gui  # writes gui/init.js
 ```
 
-`gui/init.js` is not committed. `prepack` builds it.
+`gui/init.js` is not committed. `prepare` builds it (it runs on install from a path or git, and before publish).
