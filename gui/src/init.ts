@@ -35,11 +35,11 @@ module.exports = plugin.defineWindow((ctx) => {
 		if (ev) controller.onEvent(ev)
 	})
 	Composer.TextChanged.Connect(() => controller.onTextChanged())
-	Composer.FocusChanged.Connect(() => controller.onTextChanged())
+	Composer.FocusChanged.Connect(() => controller.onFocusChanged())
 	Sessions.RoutedChanged.Connect(() => controller.onRouteChanged())
 	// A reconnect may follow a server restart: drop stale ghosts and ask again.
 	Server.Connected.Connect((up) => {
-		if (up) controller.onRouteChanged()
+		if (up) controller.onReconnected()
 	})
 
 	// Disabled commands turn their keybind off, so Tab reaches the composer normally.

@@ -22,6 +22,22 @@ export function createGhostController(io: GhostIO) {
 	let floor = 0 // highest turn seen for the routed session; older ones are stale
 	let shown: string | undefined // what is painted now
 	let token = 0 // invalidates in-flight `latest` fetches
+	// Highest turn accepted or cleared per session: the server keeps the entry until the
+	// next turn, so a refetch must not show it again. Bounded; cleared on reconnect.
+	const consumed = new Map<string, number>()
+	const keyOf = (serverID: string, sessionID: string) =>
+		`${serverID}\0${sessionID}`
+
+	function consume(serverID: string, sessionID: string, turn: number) {
+		const k = keyOf(serverID, sessionID)
+		const prev = consumed.get(k) ?? 0
+		consumed.delete(k)
+		consumed.set(k, Math.max(prev, turn))
+		if (consumed.size > 64) {
+			const oldest = consumed.keys().next()
+			if (!oldest.done) consumed.delete(oldest.value)
+		}
+	}
 
 	function wanted(): string | undefined {
 		const r = io.routed()
@@ -51,7 +67,11 @@ export function createGhostController(io: GhostIO) {
 	function apply(serverID: string, s: Suggestion) {
 		const r = io.routed()
 		if (!r || r.serverID !== serverID || r.sessionID !== s.sessionID) return
-		if (s.turn < floor) return
+		if (
+			s.turn < floor ||
+			s.turn <= (consumed.get(keyOf(serverID, s.sessionID)) ?? 0)
+		)
+			return
 		floor = s.turn
 		current = { serverID, suggestion: s }
 		refresh()
@@ -62,8 +82,20 @@ export function createGhostController(io: GhostIO) {
 			if (e.kind === "suggestion") return apply(e.serverID, e.suggestion)
 			const r = io.routed()
 			if (!r || r.serverID !== e.serverID || r.sessionID !== e.sessionID) return
+			consume(
+				e.serverID,
+				e.sessionID,
+				Math.max(floor, current?.suggestion.turn ?? 0),
+			)
 			current = undefined
 			refresh()
+		},
+		// Focus/blur re-evaluates only: it must not invalidate an in-flight fetch.
+		onFocusChanged: refresh,
+		// A reconnect may follow a server restart, which resets turn counters.
+		onReconnected() {
+			consumed.clear()
+			return this.onRouteChanged()
 		},
 		// The host drops its ghost on any edit; repaint only if it is still wanted.
 		onTextChanged() {
@@ -95,6 +127,12 @@ export function createGhostController(io: GhostIO) {
 			const t = wanted()
 			if (t === undefined || t !== shown) return false
 			token++
+			if (current)
+				consume(
+					current.serverID,
+					current.suggestion.sessionID,
+					current.suggestion.turn,
+				)
 			current = undefined
 			clear()
 			io.insert(t)

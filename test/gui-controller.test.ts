@@ -224,3 +224,93 @@ test("a failing fetch is swallowed", async () => {
 	await c.onRouteChanged()
 	expect(calls).toEqual([])
 })
+
+function deferred() {
+	let release: (s: Suggestion | undefined) => void = () => {}
+	const promise = new Promise<Suggestion | undefined>((r) => {
+		release = r
+	})
+	return { promise, release }
+}
+
+test("focus toggle during a route fetch keeps the fetched suggestion", async () => {
+	const d = deferred()
+	const { c, calls } = setup({ latest: () => d.promise })
+	const p = c.onRouteChanged()
+	c.onFocusChanged()
+	c.onFocusChanged()
+	d.release({ sessionID: "s", turn: 1, text: "fetched" })
+	await p
+	expect(calls).toEqual(["set:fetched"])
+})
+test("typing during a route fetch still drops it", async () => {
+	const d = deferred()
+	const { c, calls, st } = setup({ latest: () => d.promise })
+	const p = c.onRouteChanged()
+	st.text = "a"
+	c.onTextChanged()
+	st.text = ""
+	d.release({ sessionID: "s", turn: 1, text: "late" })
+	await p
+	expect(calls).toEqual([])
+})
+test("repeated focus events with a shown ghost set it once", () => {
+	const { c, calls } = setup()
+	c.onEvent(sug(1, "hello"))
+	c.onFocusChanged()
+	c.onFocusChanged()
+	expect(calls).toEqual(["set:hello"])
+})
+test("blur clears via the focus path", () => {
+	const { c, calls, st } = setup()
+	c.onEvent(sug(1, "hello"))
+	st.active = false
+	c.onFocusChanged()
+	expect(calls).toEqual(["set:hello", "clear"])
+})
+test("the same turn after accept is ignored, a higher one is shown", async () => {
+	const { c, calls } = setup({
+		latest: async () => ({ sessionID: "s", turn: 1, text: "hello" }),
+	})
+	c.onEvent(sug(1, "hello"))
+	c.accept()
+	await c.onRouteChanged()
+	c.onEvent(sug(1, "hello"))
+	expect(calls).toEqual(["set:hello", "clear", "insert:hello"])
+	c.onEvent(sug(2, "next"))
+	expect(calls.at(-1)).toBe("set:next")
+})
+test("cleared then the same turn pushed again is ignored", () => {
+	const { c, calls } = setup()
+	c.onEvent(sug(3, "hello"))
+	c.onEvent({ kind: "cleared", serverID: "l", sessionID: "s" })
+	c.onEvent(sug(3, "hello"))
+	expect(calls).toEqual(["set:hello", "clear"])
+})
+test("reconnect forgets consumed turns", async () => {
+	const { c, calls } = setup({
+		latest: async () => ({ sessionID: "s", turn: 1, text: "again" }),
+	})
+	c.onEvent(sug(1, "x"))
+	c.accept()
+	await c.onReconnected()
+	expect(calls.at(-1)).toBe("set:again")
+})
+test("A -> B -> A: the stale first fetch is dropped, the second applies", async () => {
+	const first = deferred()
+	let n = 0
+	const { c, calls, st } = setup({
+		latest: () =>
+			n++ === 0
+				? first.promise
+				: Promise.resolve({ sessionID: "s", turn: 2, text: "second" }),
+	})
+	const p1 = c.onRouteChanged()
+	st.routed = { serverID: "l", sessionID: "b" }
+	await c.onRouteChanged()
+	st.routed = { serverID: "l", sessionID: "s" }
+	await c.onRouteChanged()
+	first.release({ sessionID: "s", turn: 1, text: "first" })
+	await p1
+	expect(calls).toEqual(["set:second"])
+})

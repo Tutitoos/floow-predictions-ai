@@ -100,3 +100,33 @@ test("latest: malformed replies are ignored", () => {
 	])
 		expect(parseLatest(v, "s1")).toBeUndefined()
 })
+
+test("rejects a type that only starts like the event name", () => {
+	for (const type of [
+		`${P}suggestionX`,
+		"rpc.floow-predictions-aiX.suggestion",
+	])
+		expect(parseRpcEvent({ type, data: good }, "l")).toBeUndefined()
+})
+test("ignores extra and __proto__ fields", () => {
+	const data = JSON.parse(
+		'{"sessionID":"s1","turn":2,"text":"hi","__proto__":{"x":1},"extra":1}',
+	)
+	const e = parseRpcEvent({ type: `${P}suggestion`, data }, "l")
+	expect(e).toEqual({
+		kind: "suggestion",
+		serverID: "l",
+		suggestion: { sessionID: "s1", turn: 2, text: "hi" },
+	})
+})
+test("data takes precedence over payload", () =>
+	expect(
+		parseRpcEvent(
+			{
+				type: `${P}suggestion`,
+				data: good,
+				payload: { ...good, text: "other" },
+			},
+			"l",
+		),
+	).toEqual({ kind: "suggestion", serverID: "l", suggestion: good }))
