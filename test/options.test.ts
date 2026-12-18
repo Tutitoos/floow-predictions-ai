@@ -17,6 +17,58 @@ test("parseModel splits on the first slash", () => {
 		expect(parseModel(s)).toBeUndefined()
 })
 
+test("parseModel trims and bounds parts", () => {
+	for (const s of [
+		" /x",
+		"a/ ",
+		`${"a".repeat(201)}/b`,
+		`a/${"b".repeat(201)}`,
+	])
+		expect(parseModel(s)).toBeUndefined()
+	expect(parseModel(" a / b ")).toEqual({ providerID: "a", id: "b" })
+	expect(parseModel("a / b")).toEqual({ providerID: "a", id: "b" })
+	const p = "a".repeat(200)
+	expect(parseModel(`${p}/${p}`)).toEqual({ providerID: p, id: p })
+})
+
+test("defaults match the documented values", () => {
+	expect(parseOptions(undefined).options).toEqual({
+		enabled: true,
+		models: [
+			{ providerID: "google", id: "gemini-3.5-flash-lite" },
+			{ providerID: "claude-agent", id: "haiku" },
+		],
+		contextTurns: 3,
+		maxContextChars: 4000,
+		maxSuggestionChars: 200,
+		timeoutMs: 8000,
+		debug: false,
+	})
+})
+
+test("numeric range boundaries", () => {
+	const cases = [
+		["timeoutMs", 1000, 30000],
+		["contextTurns", 1, 10],
+		["maxContextChars", 500, 20000],
+		["maxSuggestionChars", 20, 500],
+	] as const
+	for (const [k, lo, hi] of cases) {
+		expect(parseOptions({ [k]: lo }).options[k]).toBe(lo)
+		expect(parseOptions({ [k]: lo - 1 }).options[k]).toBe(lo)
+		expect(parseOptions({ [k]: hi }).options[k]).toBe(hi)
+		expect(parseOptions({ [k]: hi + 1 }).options[k]).toBe(hi)
+	}
+})
+
+test("unknown-key warnings are bounded and escape control characters", () => {
+	const long =
+		parseOptions({ [`k${"x".repeat(1_000_000)}`]: 1 }).warnings[0] ?? ""
+	expect(long.length).toBeLessThanOrEqual(80)
+	const nl = parseOptions({ "a\nb": 1 }).warnings[0] ?? ""
+	expect(nl).not.toContain("\n")
+})
+
 test("invalid models fall back to defaults with one warning", () => {
 	for (const models of [["bad"], [], "x", [1], ["a/b", "bad"]]) {
 		const r = parseOptions({ models })

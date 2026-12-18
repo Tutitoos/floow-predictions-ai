@@ -1,13 +1,24 @@
 import type { ModelRef, Options } from "./types"
 
 const MAX_MODELS = 5
+const MAX_PART = 200
+const MAX_KEY = 40
 
 const freezeModel = (m: ModelRef): ModelRef => Object.freeze({ ...m })
 
 export function parseModel(s: string): ModelRef | undefined {
 	const i = s.indexOf("/")
-	if (i <= 0 || i === s.length - 1) return undefined
-	return { providerID: s.slice(0, i), id: s.slice(i + 1) }
+	if (i < 0) return undefined
+	const providerID = s.slice(0, i).trim()
+	const id = s.slice(i + 1).trim()
+	if (
+		!providerID ||
+		!id ||
+		providerID.length > MAX_PART ||
+		id.length > MAX_PART
+	)
+		return undefined
+	return { providerID, id }
 }
 
 const defaultModels: ModelRef[] = [
@@ -60,7 +71,9 @@ export function parseOptions(raw: unknown): {
 			k !== "models" &&
 			!NUMERIC.some((n) => n[0] === k)
 		)
-			warnings.push(`unknown option "${k}" ignored`)
+			warnings.push(
+				`unknown option ${JSON.stringify(k.length > MAX_KEY ? `${k.slice(0, MAX_KEY)}…` : k)} ignored`,
+			)
 	}
 
 	for (const k of ["enabled", "debug"] as const) {
