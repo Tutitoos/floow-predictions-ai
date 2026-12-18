@@ -32,6 +32,18 @@ const sug = (turn: number, text = "t", sessionID = "s", serverID = "l") =>
 		suggestion: { sessionID, turn, text },
 	}) as const
 
+test("hasSuggestion: false before, true after a suggestion, false after accept or cleared", () => {
+	const { c } = setup()
+	expect(c.hasSuggestion()).toBe(false)
+	c.onEvent(sug(1, "hello"))
+	expect(c.hasSuggestion()).toBe(true)
+	expect(c.accept()).toBe(true)
+	expect(c.hasSuggestion()).toBe(false)
+	c.onEvent(sug(2, "again"))
+	expect(c.hasSuggestion()).toBe(true)
+	c.onEvent({ kind: "cleared", serverID: "l", sessionID: "s" })
+	expect(c.hasSuggestion()).toBe(false)
+})
 test("shows a suggestion for the routed session", () => {
 	const { c, calls } = setup()
 	c.onEvent(sug(1, "hello"))

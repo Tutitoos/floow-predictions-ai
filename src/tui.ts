@@ -2,31 +2,20 @@ import { Plugin } from "@opencode/plugin/tui"
 import { createGhostController } from "./core/controller"
 import { parseLatest, parseRpcEvent } from "./core/rpc-event"
 import { Predictions } from "./rpc"
+import { isPromptEditor } from "./tui/editor"
 import { createPlaceholderPainter, type EditorLike } from "./tui/placeholder"
 
 // Single server: the controller only needs a constant to route events and fetches.
 const SERVER = "tui"
-
-// opencode bundles its own @opentui/core, so `instanceof` never matches: recognise the prompt's
-// multi-line textarea by shape. The single-line input (dialogs) has `maxLength`.
-function isPromptEditor(
-	x: unknown,
-): x is EditorLike & { isDestroyed: boolean } {
-	if (typeof x !== "object" || x === null) return false
-	if (!("plainText" in x) || typeof x.plainText !== "string") return false
-	if (!("insertText" in x) || typeof x.insertText !== "function") return false
-	if (!("placeholder" in x)) return false
-	if ("maxLength" in x) return false
-	return !("isDestroyed" in x && x.isDestroyed === true)
-}
 
 export default Plugin.define({
 	id: "floow-predictions-ai.tui",
 	setup(context) {
 		const rpc = context.client.rpc(Predictions)
 		const painter = createPlaceholderPainter("Tab")
+		let disposed = false
 		let ghost: string | undefined
-		let painted: EditorLike | undefined // editor holding our placeholder
+		let painted: EditorLike | undefined // the one editor holding our placeholder
 
 		const focused = () => {
 			const e: unknown = context.renderer.currentFocusedEditor
@@ -46,16 +35,19 @@ export default Plugin.define({
 						(context.data.session.form.list(s)?.length ?? 0) > 0,
 				)
 
-		function paint() {
-			const ed = focused()
+		// Single owner of `painted`: the painter has one `original` slot, so the previous editor is
+		// always restored before another one is painted.
+		function paint(ed: EditorLike | undefined) {
 			if (painted && painted !== ed) painter.restore(painted)
 			painted = ed
 			if (ed) painter.paint(ed, ghost)
 		}
 
+		// After dispose nothing reads the context or writes to an editor.
 		const controller = createGhostController({
-			text: () => focused()?.plainText ?? "",
+			text: () => (disposed ? "" : (focused()?.plainText ?? "")),
 			active() {
+				if (disposed) return false
 				const id = sessionID()
 				return (
 					focused() !== undefined &&
@@ -66,26 +58,34 @@ export default Plugin.define({
 			},
 			setGhost(text) {
 				ghost = text
-				paint()
+				if (!disposed) paint(focused())
 			},
 			clearGhost() {
 				ghost = undefined
-				paint()
+				if (!disposed) paint(focused())
 			},
-			insert: (text) => focused()?.insertText(text),
+			insert: (text) => {
+				if (!disposed) focused()?.insertText(text)
+			},
 			routed() {
-				const id = sessionID()
+				const id = disposed ? undefined : sessionID()
 				return id === undefined
 					? undefined
 					: { serverID: SERVER, sessionID: id }
 			},
 			async fetchLatest(_serverID, id) {
-				return parseLatest(await rpc.latest({ sessionID: id }), id)
+				const res = parseLatest(await rpc.latest({ sessionID: id }), id)
+				return disposed ? undefined : res
 			},
 		})
+		// The async entry points reject only when the host objects throw: fail closed.
+		const quiet = (p: Promise<void>) => {
+			p.catch(() => {})
+		}
 
 		const offs: (() => void)[] = []
 		const onEvent = (e: unknown) => {
+			if (disposed) return
 			const ev = parseRpcEvent(e, SERVER)
 			if (ev) controller.onEvent(ev)
 		}
@@ -93,7 +93,9 @@ export default Plugin.define({
 			rpc.events.on("suggestion", onEvent),
 			rpc.events.on("cleared", onEvent),
 			// A reconnect may follow a server restart: drop stale ghosts and ask again.
-			context.data.on("server.connected", () => controller.onReconnected()),
+			context.data.on("server.connected", () => {
+				if (!disposed) quiet(controller.onReconnected())
+			}),
 		)
 		// The prompt may now be covered by a dialog textarea (or uncovered again).
 		for (const type of [
@@ -103,29 +105,49 @@ export default Plugin.define({
 			"form.replied",
 			"form.cancelled",
 		] as const)
-			offs.push(context.data.on(type, () => controller.onFocusChanged()))
+			offs.push(
+				context.data.on(type, () => {
+					if (!disposed) controller.onFocusChanged()
+				}),
+			)
 
 		// The host rewrites the placeholder from its own reactive state, and the router and the
-		// editor have no change events for plugins: reconcile on frames. Each step is a compare.
+		// editor have no change events for plugins (none in the 2.6.3 types: the renderer is typed
+		// by an optional peer): reconcile on frames. Without a held suggestion a frame is a few
+		// compares. With one, `plainText` is read once per frame to notice edits.
 		let lastSession: string | undefined
 		let lastEditor: EditorLike | undefined
-		let lastText = ""
+		let lastText: string | undefined // undefined: not tracked yet
 		const onFrame = () => {
-			const id = sessionID()
-			if (id !== lastSession) {
-				lastSession = id
-				controller.onRouteChanged()
+			if (disposed) return
+			try {
+				const id = sessionID()
+				if (id !== lastSession) {
+					lastSession = id
+					quiet(controller.onRouteChanged())
+				}
+				const ed = focused()
+				if (ed !== lastEditor) {
+					lastEditor = ed
+					lastText = undefined
+					paint(ed)
+					controller.onFocusChanged()
+				}
+				if (!controller.hasSuggestion()) lastText = undefined
+				else if (ed) {
+					const t = ed.plainText
+					if (lastText === undefined) lastText = t
+					else if (t !== lastText) {
+						lastText = t
+						controller.onTextChanged()
+					}
+				}
+				if (ed && ghost !== undefined) painter.paint(ed, ghost)
+			} catch {
+				// A throwing host getter must not escape the render loop: leave no ghost.
+				ghost = undefined
+				painted = undefined
 			}
-			const ed = focused()
-			if (ed !== lastEditor) {
-				lastEditor = ed
-				controller.onFocusChanged()
-			}
-			if (ed && controller.hasSuggestion() && ed.plainText !== lastText) {
-				lastText = ed.plainText
-				controller.onTextChanged()
-			}
-			if (ed && ghost !== undefined) painter.paint(ed, ghost)
 		}
 		context.renderer.on("frame", onFrame)
 
@@ -142,7 +164,7 @@ export default Plugin.define({
 								id: "floow-predictions-ai.accept",
 								title: "Accept predicted prompt",
 								bind: "tab",
-								enabled: () => controller.canAccept(),
+								enabled: () => !disposed && controller.canAccept(),
 								run: () => (controller.accept() ? undefined : false),
 							},
 						],
@@ -153,9 +175,13 @@ export default Plugin.define({
 		)
 
 		return () => {
+			disposed = true
 			context.renderer.off("frame", onFrame)
 			for (const off of offs) off()
-			if (painted) painter.restore(painted)
+			try {
+				if (painted) painter.restore(painted)
+			} catch {}
+			painted = undefined
 		}
 	},
 })
