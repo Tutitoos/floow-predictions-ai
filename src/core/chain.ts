@@ -24,6 +24,7 @@ function failure(
 		reason = "free_tier_quota"
 	else if (/quota exceeded|exceeded your current quota/i.test(message))
 		reason = "quota"
+	else if (/usage limit/i.test(message)) reason = "usage_limit"
 	else if (status === 429 || /rate.limit|resource_exhausted/i.test(message))
 		reason = "rate_limit"
 	else if ("_tag" in error && error._tag === "ModelNotFoundError")

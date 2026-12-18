@@ -56,6 +56,8 @@ With `enabled: false` no generation happens; the RPC method still answers with a
 
 Default order: `google/gemini-2.5-flash-lite` (`none`), `google/gemini-3-flash-preview` (`minimal`), `openai/gpt-6.1-terra-fast` (`none`), then `claude-agent/haiku` (`low`). An error, timeout or empty answer (including `NONE`) sends the same redacted context to the next model. The first acceptable answer wins.
 
+A model that reports an exhausted quota or usage limit is skipped for one hour; one that reports a plain rate limit (HTTP 429) is skipped for one minute. If every model is cooling down, all are tried. The state is kept in memory only.
+
 Queueing, context retrieval and all attempts share one `timeoutMs` budget starting at turn completion. A model that is still pending after `timeoutMs` divided by the number of models is not cancelled: the next model starts beside it (at most two at once) and the first acceptable suggestion wins. A model that fails starts the next one immediately. Once the budget expires, no new suggestion is published.
 
 ## Security

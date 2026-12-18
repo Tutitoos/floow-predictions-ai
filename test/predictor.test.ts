@@ -551,6 +551,63 @@ test("a model with exhausted quota is skipped on later turns", async () => {
 	expect(calls).toEqual(["a", "b", "b"])
 })
 
+test("a usage limit cools a model down but a bare 429 only briefly", async () => {
+	const calls: string[] = []
+	const f = fakeHost({
+		generate: async (_, model) => {
+			calls.push(model.id)
+			if (model.id === "a")
+				throw {
+					reason: "rate_limit",
+					status: 429,
+					message: "The usage limit has been reached",
+				}
+			if (model.id === "b")
+				throw { reason: "rate_limit", status: 429, message: "slow down" }
+			return "hola"
+		},
+	})
+	const models = ["a", "b", "c"].map((id) => ({ providerID: "p", id }))
+	const p = start(f.host, opts({ models, debug: true }))
+	f.push(ok("u1", "/a"))
+	await p.idle()
+	expect(
+		f.logs.filter((l) => l.msg === "attempt").map((l) => l.meta),
+	).toMatchObject([
+		{ model: "p/a", reason: "usage_limit" },
+		{ model: "p/b", reason: "rate_limit" },
+		{ model: "p/c", outcome: "ok" },
+	])
+	f.push(ok("u2", "/a"))
+	await p.idle()
+	expect(calls).toEqual(["a", "b", "c", "c"])
+})
+
+test("a bare 429 is retried after its cooldown", async () => {
+	const calls: string[] = []
+	const f = fakeHost({
+		generate: async (_, model) => {
+			calls.push(model.id)
+			if (model.id === "a")
+				throw { reason: "rate_limit", status: 429, message: "slow down" }
+			return "hola"
+		},
+	})
+	const models = ["a", "b"].map((id) => ({ providerID: "p", id }))
+	const p = start(f.host, opts({ models }))
+	const now = Date.now
+	try {
+		f.push(ok("r1", "/a"))
+		await p.idle()
+		Date.now = () => now() + 61_000
+		f.push(ok("r2", "/a"))
+		await p.idle()
+	} finally {
+		Date.now = now
+	}
+	expect(calls).toEqual(["a", "b", "a", "b"])
+})
+
 test("a transient error does not cool a model down", async () => {
 	const calls: string[] = []
 	const f = fakeHost({

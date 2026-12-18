@@ -55,9 +55,14 @@ const CLEAR_EVENTS: ReadonlySet<string> = new Set([
 ])
 const MAX_IN_FLIGHT = 8
 const MAX_TURN_COUNTERS = 1000
-// A model that reports an exhausted quota is skipped for this long, then probed again.
-const QUOTA_COOLDOWN_MS = 60 * 60 * 1000
-const QUOTA_REASONS: ReadonlySet<string> = new Set(["free_tier_quota", "quota"])
+// A model that fails with one of these reasons is skipped for this long, then probed again.
+const HOUR_MS = 60 * 60 * 1000
+const COOLDOWN_MS: ReadonlyMap<string, number> = new Map([
+	["free_tier_quota", HOUR_MS],
+	["quota", HOUR_MS],
+	["usage_limit", HOUR_MS],
+	["rate_limit", 60 * 1000],
+])
 
 // Process-wide cap on generations. Excess runs wait in FIFO order; an aborted waiter leaves the queue.
 class Slots {
@@ -182,8 +187,8 @@ export function startPredictor(host: Host, options: Options): Predictor {
 			Math.floor(options.timeoutMs / models.length),
 		)
 		for (const a of result.attempts) {
-			if (a.reason && QUOTA_REASONS.has(a.reason))
-				exhausted.set(key(a.model), now + QUOTA_COOLDOWN_MS)
+			const cooldown = a.reason && COOLDOWN_MS.get(a.reason)
+			if (cooldown) exhausted.set(key(a.model), now + cooldown)
 		}
 		if (options.debug) {
 			for (const [index, attempt] of result.attempts.entries()) {
