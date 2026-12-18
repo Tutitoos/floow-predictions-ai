@@ -10,12 +10,15 @@ export function parseModel(s: string): ModelRef | undefined {
 	return { providerID: s.slice(0, i), id: s.slice(i + 1) }
 }
 
+const defaultModels: ModelRef[] = [
+	freezeModel({ providerID: "google", id: "gemini-3.5-flash-lite" }),
+	freezeModel({ providerID: "claude-agent", id: "haiku" }),
+]
+Object.freeze(defaultModels)
+
 export const DEFAULTS: Readonly<Options> = Object.freeze({
 	enabled: true,
-	models: Object.freeze([
-		freezeModel({ providerID: "google", id: "gemini-3.5-flash-lite" }),
-		freezeModel({ providerID: "claude-agent", id: "haiku" }),
-	]) as ModelRef[],
+	models: defaultModels,
 	contextTurns: 3,
 	maxContextChars: 4000,
 	maxSuggestionChars: 200,
@@ -23,38 +26,39 @@ export const DEFAULTS: Readonly<Options> = Object.freeze({
 	debug: false,
 })
 
-const RANGES = {
-	contextTurns: [1, 10],
-	maxContextChars: [500, 20000],
-	maxSuggestionChars: [20, 500],
-	timeoutMs: [1000, 30000],
-} as const
+const NUMERIC = [
+	["contextTurns", 1, 10],
+	["maxContextChars", 500, 20000],
+	["maxSuggestionChars", 20, 500],
+	["timeoutMs", 1000, 30000],
+] as const
 
-type NumKey = keyof typeof RANGES
-
-const copyModels = (models: readonly ModelRef[]): ModelRef[] =>
-	models.map((m) => ({ ...m }))
+const isRecord = (v: unknown): v is Record<string, unknown> =>
+	typeof v === "object" && v !== null && !Array.isArray(v)
 
 export function parseOptions(raw: unknown): {
 	options: Options
 	warnings: string[]
 } {
 	const warnings: string[] = []
-	const options: Options = { ...DEFAULTS, models: copyModels(DEFAULTS.models) }
+	const options: Options = {
+		...DEFAULTS,
+		models: DEFAULTS.models.map((m) => ({ ...m })),
+	}
 	if (raw === undefined) return { options, warnings }
-	if (typeof raw !== "object" || raw === null || Array.isArray(raw)) {
+	if (!isRecord(raw)) {
 		warnings.push("options must be an object; using defaults")
 		return { options, warnings }
 	}
 	const has = (k: string) => Object.hasOwn(raw, k)
-	const get = (k: string): unknown => (raw as Record<string, unknown>)[k]
+	const get = (k: string): unknown => raw[k]
 
 	for (const k of Object.keys(raw)) {
 		if (
 			k !== "enabled" &&
 			k !== "debug" &&
 			k !== "models" &&
-			!Object.hasOwn(RANGES, k)
+			!NUMERIC.some((n) => n[0] === k)
 		)
 			warnings.push(`unknown option "${k}" ignored`)
 	}
@@ -66,14 +70,13 @@ export function parseOptions(raw: unknown): {
 		else warnings.push(`${k} must be a boolean; using default`)
 	}
 
-	for (const k of Object.keys(RANGES) as NumKey[]) {
+	for (const [k, lo, hi] of NUMERIC) {
 		if (!has(k)) continue
 		const v = get(k)
 		if (typeof v !== "number" || !Number.isInteger(v)) {
 			warnings.push(`${k} must be an integer; using default`)
 			continue
 		}
-		const [lo, hi] = RANGES[k]
 		options[k] = Math.min(hi, Math.max(lo, v))
 	}
 
