@@ -152,7 +152,7 @@ afterEach(() => {
 	process.off("unhandledRejection", onUnhandled)
 })
 
-test("quota failure then a stalled Gemini still leave time for Haiku", async () => {
+test("quota failure then a stalled Gemini still leave time for Terra Fast", async () => {
 	const tried: string[] = []
 	const f = fakeHost({
 		generate: async (_, model) => {
@@ -167,8 +167,8 @@ test("quota failure then a stalled Gemini still leave time for Haiku", async () 
 	await p.idle()
 	expect(tried).toEqual([
 		"google/gemini-2.5-flash-lite",
-		"google/gemini-3.5-flash-lite",
-		"claude-agent/haiku",
+		"google/gemini-3-flash-preview",
+		"openai/gpt-6.1-terra-fast",
 	])
 	expect(f.signals[1]?.aborted).toBe(true)
 	expect(p.latest("fallback")?.text).toBe("pytest")
