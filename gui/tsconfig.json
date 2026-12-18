@@ -1,0 +1,22 @@
+{
+	"compilerOptions": {
+		"target": "ES2022",
+		"module": "Preserve",
+		"moduleResolution": "Bundler",
+		"lib": ["ES2022"],
+		"types": [],
+		"strict": true,
+		"noUncheckedIndexedAccess": true,
+		"exactOptionalPropertyTypes": true,
+		"noImplicitOverride": true,
+		"noEmit": true,
+		"skipLibCheck": true,
+		"paths": {
+			"@opencode/plugin": [
+				"../node_modules/@opencode/plugin/gui-experimental/types/plugin.d.ts"
+			]
+		}
+	},
+	"files": ["../node_modules/@opencode/plugin/gui-experimental/opencode.d.ts"],
+	"include": ["src"]
+}

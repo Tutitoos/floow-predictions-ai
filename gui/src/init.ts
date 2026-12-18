@@ -1,0 +1,57 @@
+import plugin from "@opencode/plugin"
+import { parseLatest, parseRpcEvent } from "../../src/core/rpc-event"
+import { createGhostController } from "./controller"
+
+const RPC_ID = "floow-predictions-ai"
+
+// Thin adapter: every decision lives in the controller.
+module.exports = plugin.defineWindow((ctx) => {
+	const { Server, Composer, Sessions } = ctx.services
+
+	const controller = createGhostController({
+		text: () => Composer.Text(),
+		active: () =>
+			Composer.Active() && Composer.Focused() && !Composer.Composing(),
+		setGhost: (text) => Composer.SetGhostText(text),
+		clearGhost: () => Composer.ClearGhostText(),
+		insert: (text) => Composer.InsertText(text),
+		routed() {
+			const s = Sessions.Routed()
+			return s ? { serverID: s.serverId, sessionID: s.id } : undefined
+		},
+		async fetchLatest(serverID, sessionID) {
+			const res = await Server.RpcAsync(
+				RPC_ID,
+				"latest",
+				{ sessionID },
+				{ server: serverID },
+			)
+			return res.ok ? parseLatest(res.json, sessionID) : undefined
+		},
+	})
+
+	Server.OnEvent(`rpc.${RPC_ID}.`, { server: "*" }).Connect((e) => {
+		const ev = parseRpcEvent(e, e.serverId)
+		if (ev) controller.onEvent(ev)
+	})
+	Composer.TextChanged.Connect(() => controller.onTextChanged())
+	Composer.FocusChanged.Connect(() => controller.onTextChanged())
+	Sessions.RoutedChanged.Connect(() => controller.onRouteChanged())
+	// A reconnect may follow a server restart: drop stale ghosts and ask again.
+	Server.Connected.Connect((up) => {
+		if (up) controller.onRouteChanged()
+	})
+
+	// Disabled commands turn their keybind off, so Tab reaches the composer normally.
+	ctx.AddCommand({
+		id: "accept",
+		title: "Accept prompt suggestion",
+		bind: "tab",
+		editable: true,
+		hidden: true,
+		enabled: () => controller.canAccept(),
+		run: () => (controller.accept() ? undefined : false),
+	})
+
+	controller.onRouteChanged()
+})

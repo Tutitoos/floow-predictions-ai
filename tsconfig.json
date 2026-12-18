@@ -13,5 +13,6 @@
 		"noEmit": true,
 		"skipLibCheck": true
 	},
-	"include": ["src", "gui/src", "test", "bench"]
+	"include": ["src", "gui/src", "test", "bench"],
+	"exclude": ["gui/src/init.ts"]
 }

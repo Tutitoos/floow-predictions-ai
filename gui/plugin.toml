@@ -1,0 +1,8 @@
+#:schema ../node_modules/@opencode/plugin/gui-experimental/plugin.schema.json
+id = "floow-predictions-ai"
+name = "Floow Predictions"
+version = "0.0.0"
+# 1.22: `server-rpc` arrived after the 1.21 types shipped in @opencode/plugin 2.6.3.
+contract = "1.22"
+capabilities = ["server-rpc"]
+description = "Ghost-text suggestions for your next message. Tab inserts, never sends."
