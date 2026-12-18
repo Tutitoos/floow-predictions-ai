@@ -47,6 +47,7 @@ function fakeHost(
 	const prompts: string[] = []
 	const signals: AbortSignal[] = []
 	const logs: { level: string; msg: string; meta?: unknown }[] = []
+	const generateWaiters: { n: number; resolve: () => void }[] = []
 	async function* events(signal: AbortSignal) {
 		while (!signal.aborted) {
 			const e = queue.shift()
@@ -76,10 +77,12 @@ function fakeHost(
 		events: cfg.events ?? events,
 		sessionDirectory: async (id) => cfg.sessionDirectory?.(id) ?? "/a",
 		context: async (id, s) => cfg.context?.(id, s) ?? cfg.turns ?? TURNS,
-		generate: async (prompt, model, signal) => {
+		// Not async: hands back the test's own promise so its settle order is exactly what the test sets up.
+		generate: (prompt, model, signal) => {
 			prompts.push(prompt)
 			signals.push(signal)
-			return (await cfg.generate?.(prompt, model, signal)) ?? "pytest"
+			for (const w of generateWaiters) if (prompts.length >= w.n) w.resolve()
+			return cfg.generate?.(prompt, model, signal) ?? Promise.resolve("pytest")
 		},
 		emit,
 		log: (level, msg, meta) => logs.push({ level, msg, meta }),
@@ -90,6 +93,13 @@ function fakeHost(
 		prompts,
 		signals,
 		logs,
+		/** Resolves once `host.generate` has been called n times. */
+		whenGenerates(n: number): Promise<void> {
+			if (prompts.length >= n) return Promise.resolve()
+			const { promise, resolve } = Promise.withResolvers<void>()
+			generateWaiters.push({ n, resolve })
+			return promise
+		},
 		push(e: HostEvent) {
 			queue.push(e)
 			wake?.()
@@ -102,6 +112,27 @@ const ok = (sessionID: string, directory?: string): HostEvent => ({
 	sessionID,
 	...(directory ? { directory } : {}),
 })
+
+// One macrotask: every pending microtask chain (events, claims, aborts) has settled when it returns.
+const tick = () => sleep(0)
+
+// generate calls that all block until release(); tracks live and peak concurrency.
+function gated() {
+	const hold = Promise.withResolvers<void>()
+	let live = 0
+	let max = 0
+	return {
+		generate: async () => {
+			max = Math.max(max, ++live)
+			await hold.promise
+			live--
+			return "pytest"
+		},
+		release: () => hold.resolve(),
+		live: () => live,
+		max: () => max,
+	}
+}
 
 let running: Predictor[] = []
 const start = (h: Host, o: Options = opts()) => {
@@ -168,15 +199,14 @@ test("two hosts on different directories: only the owner generates", async () =>
 })
 
 test("two hosts on the same directory: one generation via the global claim", async () => {
-	const slow = async () => {
-		await sleep(15)
-		return "pytest"
-	}
-	const a = fakeHost({ generate: slow })
-	const b = fakeHost({ generate: slow })
+	const hold = Promise.withResolvers<string>()
+	const a = fakeHost({ generate: () => hold.promise })
+	const b = fakeHost({ generate: () => hold.promise })
 	const pa = start(a.host)
 	const pb = start(b.host)
 	for (const f of [a, b]) f.push(ok("s1", "/a"))
+	await tick() // both predictors have tried to claim; the winner is blocked in generate
+	hold.resolve("pytest")
 	await Promise.all([pa.idle(), pb.idle()])
 	expect(a.prompts.length + b.prompts.length).toBe(1)
 	expect(a.emitted.length + b.emitted.length).toBe(1)
@@ -193,7 +223,7 @@ test("started aborts the running generation, clears, and the next turn is 2", as
 	})
 	const p = start(f.host)
 	f.push(ok("s1", "/a"))
-	await sleep(10)
+	await f.whenGenerates(1)
 	const first = f.signals[0]
 	expect(first?.aborted).toBe(false)
 	f.push({
@@ -205,31 +235,35 @@ test("started aborts the running generation, clears, and the next turn is 2", as
 	expect(first?.aborted).toBe(true)
 	expect(f.emitted).toEqual([{ name: "cleared", data: { sessionID: "s1" } }])
 	f.push(ok("s1", "/a"))
-	await sleep(10)
+	await f.whenGenerates(2) // the second generation hangs too; afterEach stops it
 	expect(f.signals).toHaveLength(2)
-	// second generation is hanging too; let it finish by replacing nothing: stop aborts it
-	p.stop()
 })
 
 test("started then succeeded: turn 2 is produced even if the first run holds its claim a bit", async () => {
 	let calls = 0
+	const hold = Promise.withResolvers<void>()
+	const entered = Promise.withResolvers<void>()
 	const f = fakeHost({
-		// First run ignores the abort signal in context(), holding its global claim for a few ms.
+		// First run ignores the abort signal in context(), holding its global claim until released.
 		context: async () => {
-			if (++calls === 1) await sleep(25)
+			if (++calls === 1) {
+				entered.resolve()
+				await hold.promise
+			}
 			return TURNS
 		},
-		generate: async () => "pytest",
 	})
 	const p = start(f.host)
 	f.push(ok("s1", "/a"))
-	await sleep(5)
+	await entered.promise
 	f.push({
 		type: "session.execution.started",
 		sessionID: "s1",
 		directory: "/a",
 	})
 	f.push(ok("s1", "/a"))
+	await tick() // turn 2 is queued behind the first run, which still holds the claim
+	hold.resolve()
 	await p.idle()
 	expect(f.emitted).toEqual([
 		{ name: "cleared", data: { sessionID: "s1" } },
@@ -299,7 +333,7 @@ test("generate failing on every model emits nothing, leaks no rejection, and the
 	fail = false
 	f.push(ok("s1", "/a"))
 	await p.idle()
-	await sleep(5)
+	await tick()
 	expect(unhandled).toEqual([])
 	expect(f.emitted).toEqual([
 		{ name: "suggestion", data: { sessionID: "s1", turn: 2, text: "pytest" } },
@@ -347,7 +381,7 @@ test("an event stream that throws is logged once and not retried", async () => {
 	})
 	const p = start(f.host)
 	await p.idle()
-	await sleep(10)
+	await tick()
 	expect(subscriptions).toBe(1)
 	expect(f.logs.filter((l) => l.level === "warn")).toHaveLength(1)
 	expect(unhandled).toEqual([])
@@ -359,26 +393,55 @@ test("an event stream that ends is logged once", async () => {
 	})
 	const p = start(f.host)
 	await p.idle()
-	await sleep(10)
+	await tick()
 	expect(f.logs.filter((l) => l.level === "warn")).toHaveLength(1)
 })
 
 test("at most 8 generations run at once and all sessions still complete", async () => {
-	let live = 0
-	let max = 0
-	const f = fakeHost({
-		generate: async () => {
-			max = Math.max(max, ++live)
-			await sleep(10)
-			live--
-			return "pytest"
-		},
-	})
+	const g = gated()
+	const f = fakeHost({ generate: g.generate })
 	const p = start(f.host)
 	for (let i = 0; i < 20; i++) f.push(ok(`s${i}`, "/a"))
+	await tick()
+	expect(g.live()).toBe(8)
+	g.release()
 	await p.idle()
-	expect(max).toBe(8)
+	expect(g.max()).toBe(8)
 	expect(f.emitted).toHaveLength(20)
+})
+
+test("the cap is process-wide: two predictors on two directories share 8 slots", async () => {
+	const g = gated()
+	const a = fakeHost({ directory: "/a", generate: g.generate })
+	const b = fakeHost({ directory: "/b", generate: g.generate })
+	const pa = start(a.host)
+	const pb = start(b.host)
+	for (let i = 0; i < 10; i++) {
+		a.push(ok(`a${i}`, "/a"))
+		b.push(ok(`b${i}`, "/b"))
+	}
+	await tick()
+	expect(g.live()).toBe(8)
+	g.release()
+	await Promise.all([pa.idle(), pb.idle()])
+	expect(g.max()).toBe(8)
+	expect(a.emitted.length + b.emitted.length).toBe(20)
+})
+
+test("a generate that resolves in the tick its signal aborts is stale: nothing emitted or stored", async () => {
+	const out = Promise.withResolvers<string>()
+	const f = fakeHost({ generate: () => out.promise })
+	const p = start(f.host)
+	f.push(ok("s1", "/a"))
+	await f.whenGenerates(1)
+	// Same tick: the provider answers and the turn is cancelled, so runChain still returns text.
+	out.resolve("late text")
+	p.stop()
+	await p.idle()
+	expect(f.emitted).toEqual([])
+	expect(p.latest("s1")).toBeUndefined()
+	const line = f.logs.find((l) => l.msg === "outcome")
+	expect(line?.meta).toMatchObject({ outcome: "stale", chars: 0 })
 })
 
 test("logs carry outcome, model, ms and lengths but never transcript or suggestion text", async () => {

@@ -1,13 +1,9 @@
 import { Plugin } from "@opencode/plugin"
 import { parseOptions } from "./core/options"
-import type { Suggestion, Turn } from "./core/types"
+import type { Suggestion } from "./core/types"
 import { Predictions } from "./rpc"
-import {
-	type Host,
-	type HostEvent,
-	type Predictor,
-	startPredictor,
-} from "./server/predictor"
+import { toDirectory, toHostEvent, toTurns } from "./server/mapping"
+import { type Host, type Predictor, startPredictor } from "./server/predictor"
 
 const EVENT_TYPES = [
 	"session.execution.started",
@@ -30,6 +26,7 @@ export default Plugin.define({
 		}
 		for (const w of warnings) log("warn", `options: ${w}`)
 
+		// Registered even when disabled, so clients get {text:"",turn:0} rather than a missing-method error.
 		let predictor: Predictor | undefined
 		const registration = await ctx.rpc.register(Predictions, {
 			// "" / 0 means no suggestion.
@@ -69,28 +66,16 @@ export default Plugin.define({
 					types: EVENT_TYPES,
 					signal,
 				})) {
-					const out: HostEvent = { type: e.type, sessionID: e.data.sessionID }
-					if (e.location?.directory !== undefined)
-						out.directory = e.location.directory
-					yield out
+					const out = toHostEvent(e)
+					if (out) yield out
 				}
 			},
 			async sessionDirectory(sessionID, signal) {
 				const s = await ctx.session.get({ sessionID }, { signal })
-				return s.location.directory
+				return toDirectory(s)
 			},
 			async context(sessionID, signal) {
-				const turns: Turn[] = []
-				for (const m of await ctx.session.context({ sessionID }, { signal })) {
-					if (m.type === "user") turns.push({ role: "user", text: m.text })
-					else if (m.type === "assistant") {
-						// Text parts only: no reasoning, no tool calls.
-						let text = ""
-						for (const c of m.content) if (c.type === "text") text += c.text
-						turns.push({ role: "assistant", text })
-					}
-				}
-				return turns
+				return toTurns(await ctx.session.context({ sessionID }, { signal }))
 			},
 			async generate(prompt, model, signal) {
 				const r = await ctx.experimental.generate.text(

@@ -91,15 +91,26 @@ class Slots {
 	}
 }
 
+const SLOTS = Symbol.for("floow-predictions-ai.slots")
+
+// One instance per process (like the global claim): a server loading the plugin per project shares the cap.
+function sharedSlots(): Slots {
+	const cur: unknown = Reflect.get(globalThis, SLOTS)
+	if (cur instanceof Slots) return cur
+	const created = new Slots(MAX_IN_FLIGHT)
+	Reflect.set(globalThis, SLOTS, created)
+	return created
+}
+
 const errName = (e: unknown): string => (e instanceof Error ? e.name : typeof e)
 
 export function startPredictor(host: Host, options: Options): Predictor {
-	const store = new SuggestionStore()
 	if (!options.enabled)
 		return { latest: () => undefined, stop() {}, idle: async () => {} }
 
+	const store = new SuggestionStore()
 	const gate = new TurnGate()
-	const slots = new Slots(MAX_IN_FLIGHT)
+	const slots = sharedSlots()
 	const loop = new AbortController()
 	const chains = new Map<string, Promise<void>>()
 	const counters = new Map<string, number>()
@@ -119,9 +130,11 @@ export function startPredictor(host: Host, options: Options): Predictor {
 	const enqueue = (sessionID: string, fn: () => Promise<void>) => {
 		const p = (chains.get(sessionID) ?? Promise.resolve()).then(fn)
 		chains.set(sessionID, p)
-		void p.finally(() => {
-			if (chains.get(sessionID) === p) chains.delete(sessionID)
-		})
+		void p
+			.catch(() => {})
+			.finally(() => {
+				if (chains.get(sessionID) === p) chains.delete(sessionID)
+			})
 	}
 
 	const nextTurn = (sessionID: string): number => {
