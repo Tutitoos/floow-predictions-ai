@@ -32,6 +32,11 @@ export class TurnGate {
 		return this.live.get(sessionID)?.token === token
 	}
 
+	// Drop the entry only if no newer start() replaced it.
+	finish(sessionID: string, token: number): void {
+		if (this.live.get(sessionID)?.token === token) this.live.delete(sessionID)
+	}
+
 	cancelAll(): void {
 		for (const e of this.live.values())
 			e.ctl.abort(new DOMException("cancelled", "AbortError"))
@@ -43,14 +48,14 @@ const INFLIGHT = Symbol.for("floow-predictions-ai.inflight")
 
 // Lives on globalThis so separate module copies in one process share it.
 function inflight(): Set<string> {
-	const g = globalThis as Record<symbol, unknown>
-	const cur = g[INFLIGHT]
+	const cur: unknown = Reflect.get(globalThis, INFLIGHT)
 	if (cur instanceof Set) return cur
 	const created = new Set<string>()
-	g[INFLIGHT] = created
+	Reflect.set(globalThis, INFLIGHT, created)
 	return created
 }
 
+// Release only after a successful claim, exactly once, in a finally; otherwise you free another run's claim.
 export function claimGlobal(key: string): boolean {
 	const s = inflight()
 	if (s.has(key)) return false

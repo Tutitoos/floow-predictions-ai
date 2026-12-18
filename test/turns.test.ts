@@ -38,9 +38,36 @@ test("sessions are independent", () => {
 
 test("tokens strictly increase across sessions", () => {
 	const g = new TurnGate()
-	const t = [g.start("a").token, g.start("b").token, g.start("a").token]
-	expect(t[1]).toBeGreaterThan(t[0] as number)
-	expect(t[2]).toBeGreaterThan(t[1] as number)
+	const x = g.start("a").token
+	const y = g.start("b").token
+	const z = g.start("a").token
+	expect(y).toBeGreaterThan(x)
+	expect(z).toBeGreaterThan(y)
+})
+
+test("isCurrent is false after cancelAll and for unknown sessions", () => {
+	const g = new TurnGate()
+	const a = g.start("a")
+	g.cancelAll()
+	expect(g.isCurrent("a", a.token)).toBe(false)
+	expect(g.isCurrent("nope", 1)).toBe(false)
+})
+
+test("finish with the current token removes the entry", () => {
+	const g = new TurnGate()
+	const a = g.start("s")
+	g.finish("s", a.token)
+	expect(g.size).toBe(0)
+	expect(g.isCurrent("s", a.token)).toBe(false)
+})
+
+test("finish with a stale token keeps the newer entry", () => {
+	const g = new TurnGate()
+	const a = g.start("s")
+	const b = g.start("s")
+	g.finish("s", a.token)
+	expect(g.size).toBe(1)
+	expect(g.isCurrent("s", b.token)).toBe(true)
 })
 
 test("cancelAll aborts every session", () => {
@@ -63,13 +90,16 @@ test("start+cancel x1000 leaves no entries", () => {
 
 test("claimGlobal is exclusive until released and visible on the global key", () => {
 	const key = Symbol.for("floow-predictions-ai.inflight")
-	expect(claimGlobal("k")).toBe(true)
-	expect(claimGlobal("k")).toBe(false)
-	const set = (globalThis as Record<symbol, unknown>)[key]
-	expect(set instanceof Set && set.has("k")).toBe(true)
-	releaseGlobal("k")
-	expect(claimGlobal("k")).toBe(true)
-	releaseGlobal("k")
+	try {
+		expect(claimGlobal("k")).toBe(true)
+		expect(claimGlobal("k")).toBe(false)
+		const set: unknown = Reflect.get(globalThis, key)
+		expect(set instanceof Set && set.has("k")).toBe(true)
+		releaseGlobal("k")
+		expect(claimGlobal("k")).toBe(true)
+	} finally {
+		releaseGlobal("k")
+	}
 })
 
 test("store evicts least recently set or read", () => {
@@ -81,6 +111,16 @@ test("store evicts least recently set or read", () => {
 	expect(s.get("b")).toBeUndefined()
 	expect(s.get("a")).toBeDefined()
 	expect(s.size).toBe(2)
+})
+
+test("set on an existing key refreshes its recency", () => {
+	const s = new SuggestionStore(2)
+	s.set(sug("a"))
+	s.set(sug("b"))
+	s.set(sug("a", "again"))
+	s.set(sug("c"))
+	expect(s.get("b")).toBeUndefined()
+	expect(s.get("a")?.text).toBe("again")
 })
 
 test("set on same session replaces", () => {
