@@ -167,6 +167,7 @@ export function startPredictor(host: Host, options: Options): Predictor {
 			(model, s) => host.generate(prompt, model, s),
 			(raw) => parseSuggestion(raw, options.maxSuggestionChars),
 			signal,
+			Math.floor(options.timeoutMs / options.models.length),
 		)
 		const last = result.attempts.at(-1)
 		const ms = Math.round(result.attempts.reduce((t, a) => t + a.ms, 0))

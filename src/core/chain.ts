@@ -12,11 +12,17 @@ export async function runChain(
 	models: readonly ModelRef[],
 	generate: Generate,
 	accept: (raw: string) => string | undefined,
-	signal: AbortSignal,
+	deadline: AbortSignal,
+	attemptMs?: number,
 ): Promise<{ text?: string; model?: ModelRef; attempts: Attempt[] }> {
 	const attempts: Attempt[] = []
 	for (const model of models) {
-		if (signal.aborted) break
+		if (deadline.aborted) break
+		// The last model can use any time saved by earlier failures.
+		const signal =
+			attemptMs !== undefined && attempts.length < models.length - 1
+				? AbortSignal.any([deadline, AbortSignal.timeout(attemptMs)])
+				: deadline
 		const start = performance.now()
 		const { promise: aborted, reject } = Promise.withResolvers<never>()
 		const onAbort = () => reject(signal.reason)

@@ -38,15 +38,15 @@ Or list it in `opencode.json(c)` (format from the [opencode plugin docs](https:/
 
 Invalid values produce a warning on stderr and fall back to the default. Numbers must be integers and are clamped to the range. Unknown keys are ignored with a warning.
 
-| Option               | Type                           | Default                            | Valid range    |
-| -------------------- | ------------------------------ | ---------------------------------- | -------------- |
-| `enabled`            | boolean                        | `true`                             |                |
-| `models`             | string[] of `"provider/model"` | `["google/gemini-2.5-flash-lite"]` | 1 to 5 entries |
-| `contextTurns`       | integer                        | `2`                                | 1 to 10        |
-| `maxContextChars`    | integer                        | `2000`                             | 500 to 20000   |
-| `maxSuggestionChars` | integer                        | `200`                              | 20 to 500      |
-| `timeoutMs`          | integer                        | `5000`                             | 1000 to 5000   |
-| `debug`              | boolean                        | `false`                            |                |
+| Option               | Type                           | Default               | Valid range    |
+| -------------------- | ------------------------------ | --------------------- | -------------- |
+| `enabled`            | boolean                        | `true`                |                |
+| `models`             | string[] of `"provider/model"` | See model chain below | 1 to 5 entries |
+| `contextTurns`       | integer                        | `2`                   | 1 to 10        |
+| `maxContextChars`    | integer                        | `2000`                | 500 to 20000   |
+| `maxSuggestionChars` | integer                        | `200`                 | 20 to 500      |
+| `timeoutMs`          | integer                        | `5000`                | 1000 to 5000   |
+| `debug`              | boolean                        | `false`               |                |
 
 With `enabled: false` no generation happens; the RPC method still answers with an empty suggestion.
 
@@ -54,7 +54,9 @@ With `enabled: false` no generation happens; the RPC method still answers with a
 
 ## Model chain
 
-Gemini 2.5 Flash Lite runs with reasoning disabled (`none`). If you configure multiple models, an error or empty answer (including `NONE`) tries the next model. The first acceptable answer wins. Queueing, context retrieval and all attempts share one `timeoutMs` budget starting at turn completion. Once it expires, no new suggestion is published.
+Default order: `google/gemini-2.5-flash-lite` (`none`), `google/gemini-3.5-flash-lite` (`minimal`), then `claude-agent/haiku` (`low`). An error, timeout or empty answer (including `NONE`) sends the same redacted context to the next model. The first acceptable answer wins.
+
+Queueing, context retrieval and all attempts share one `timeoutMs` budget starting at turn completion. Each model except the last gets at most `timeoutMs` divided by the number of models. The last can use all remaining time. Once the budget expires, no new suggestion is published.
 
 ## Security
 

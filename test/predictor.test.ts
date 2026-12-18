@@ -152,6 +152,28 @@ afterEach(() => {
 	process.off("unhandledRejection", onUnhandled)
 })
 
+test("quota failure then a stalled Gemini still leave time for Haiku", async () => {
+	const tried: string[] = []
+	const f = fakeHost({
+		generate: async (_, model) => {
+			tried.push(`${model.providerID}/${model.id}`)
+			if (tried.length === 1) throw new Error("quota")
+			if (tried.length === 2) return new Promise<string>(() => {})
+			return "pytest"
+		},
+	})
+	const p = start(f.host, { ...DEFAULTS, timeoutMs: 300 })
+	f.push(ok("fallback", "/a"))
+	await p.idle()
+	expect(tried).toEqual([
+		"google/gemini-2.5-flash-lite",
+		"google/gemini-3.5-flash-lite",
+		"claude-agent/haiku",
+	])
+	expect(f.signals[1]?.aborted).toBe(true)
+	expect(p.latest("fallback")?.text).toBe("pytest")
+})
+
 test("context fetching spends the same deadline as prediction", async () => {
 	const f = fakeHost({
 		context: async () => {

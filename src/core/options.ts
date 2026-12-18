@@ -23,6 +23,8 @@ export function parseModel(s: string): ModelRef | undefined {
 
 const defaultModels: ModelRef[] = [
 	freezeModel({ providerID: "google", id: "gemini-2.5-flash-lite" }),
+	freezeModel({ providerID: "google", id: "gemini-3.5-flash-lite" }),
+	freezeModel({ providerID: "claude-agent", id: "haiku" }),
 ]
 Object.freeze(defaultModels)
 

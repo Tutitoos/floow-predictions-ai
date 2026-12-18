@@ -5,6 +5,12 @@ import { Predictions } from "./rpc"
 import { toDirectory, toHostEvent, toTurns } from "./server/mapping"
 import { type Host, type Predictor, startPredictor } from "./server/predictor"
 
+const variants: Record<string, string> = {
+	"google/gemini-2.5-flash-lite": "none",
+	"google/gemini-3.5-flash-lite": "minimal",
+	"claude-agent/haiku": "low",
+}
+
 const EVENT_TYPES = [
 	"session.execution.started",
 	"session.execution.succeeded",
@@ -78,15 +84,9 @@ export default Plugin.define({
 				return toTurns(await ctx.session.context({ sessionID }, { signal }))
 			},
 			async generate(prompt, model, signal) {
+				const variant = variants[`${model.providerID}/${model.id}`]
 				const r = await ctx.experimental.generate.text(
-					{
-						model:
-							model.providerID === "google" &&
-							model.id === "gemini-2.5-flash-lite"
-								? { ...model, variant: "none" }
-								: model,
-						prompt,
-					},
+					{ model: variant ? { ...model, variant } : model, prompt },
 					{ signal },
 				)
 				return r.text
