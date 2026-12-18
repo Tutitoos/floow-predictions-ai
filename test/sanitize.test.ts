@@ -1,0 +1,17 @@
+import { expect, test } from "bun:test"
+import { parseSuggestion } from "../src/core/sanitize"
+
+test("parseSuggestion", () => {
+	expect(parseSuggestion("Prefiero logging.", 200)).toBe("Prefiero logging.")
+	expect(parseSuggestion('  "Sí, hazlo"  ', 200)).toBe("Sí, hazlo")
+	expect(parseSuggestion("User: Sí, hazlo", 200)).toBe("Sí, hazlo")
+	expect(parseSuggestion("Usuario: vale", 200)).toBe("vale")
+	expect(parseSuggestion("\n\nprimera\nsegunda", 200)).toBe("primera")
+	expect(parseSuggestion("NONE", 200)).toBeUndefined()
+	expect(parseSuggestion("none.", 200)).toBeUndefined()
+	expect(parseSuggestion("   ", 200)).toBeUndefined()
+	expect(parseSuggestion("a\u001b[31mb\u0007c", 200)).toBe("abc")
+	expect(parseSuggestion("ok\u202Eevil", 200)).toBe("okevil")
+	expect(parseSuggestion("uno dos tres cuatro", 12)).toBe("uno dos")
+	expect(parseSuggestion("x".repeat(300), 200)?.length).toBe(200)
+})
