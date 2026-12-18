@@ -608,6 +608,78 @@ test("a bare 429 is retried after its cooldown", async () => {
 	expect(calls).toEqual(["a", "b", "a", "b"])
 })
 
+function memoryStore(initial: Record<string, number> = {}) {
+	const saved: Record<string, number>[] = []
+	return {
+		saved,
+		cooldowns: {
+			load: async () => initial,
+			save: async (entries: Record<string, number>) => {
+				saved.push(entries)
+			},
+		},
+	}
+}
+
+test("a cooldown is saved and a restarted predictor still skips the model", async () => {
+	const calls: string[] = []
+	const generate = async (_: unknown, model: { id: string }) => {
+		calls.push(model.id)
+		if (model.id === "a")
+			throw { message: "generate_content_free_tier_requests" }
+		return "hola"
+	}
+	const models = ["a", "b"].map((id) => ({ providerID: "p", id }))
+	const store = memoryStore()
+	const f1 = fakeHost({ generate })
+	const p1 = start({ ...f1.host, cooldowns: store.cooldowns }, opts({ models }))
+	f1.push(ok("c1", "/a"))
+	await p1.idle()
+	expect(store.saved).toHaveLength(1)
+	expect(Object.keys(store.saved[0] ?? {})).toEqual(["p/a"])
+	p1.stop()
+
+	const f2 = fakeHost({ generate })
+	const p2 = start(
+		{ ...f2.host, cooldowns: memoryStore(store.saved[0]).cooldowns },
+		opts({ models }),
+	)
+	f2.push(ok("c2", "/a"))
+	await p2.idle()
+	expect(calls).toEqual(["a", "b", "b"])
+})
+
+test("expired or unknown stored cooldowns are ignored and a failing store never breaks predictions", async () => {
+	const calls: string[] = []
+	const generate = async (_: unknown, model: { id: string }) => {
+		calls.push(model.id)
+		return "hola"
+	}
+	const models = ["a", "b"].map((id) => ({ providerID: "p", id }))
+	const f = fakeHost({ generate })
+	const stale = memoryStore({
+		"p/a": Date.now() - 1,
+		"p/zzz": Date.now() + 1e9,
+	})
+	const p = start({ ...f.host, cooldowns: stale.cooldowns }, opts({ models }))
+	f.push(ok("e1", "/a"))
+	await p.idle()
+	expect(calls).toEqual(["a"])
+
+	const broken = fakeHost({ generate })
+	const failing = {
+		load: async () => Promise.reject(new Error("secret")),
+		save: async () => Promise.reject(new Error("secret")),
+	}
+	const q = start({ ...broken.host, cooldowns: failing }, opts({ models }))
+	broken.push(ok("e2", "/a"))
+	await q.idle()
+	expect(calls).toEqual(["a", "a"])
+	expect(broken.logs.some((l) => JSON.stringify(l).includes("secret"))).toBe(
+		false,
+	)
+})
+
 test("a transient error does not cool a model down", async () => {
 	const calls: string[] = []
 	const f = fakeHost({

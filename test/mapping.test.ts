@@ -1,5 +1,18 @@
 import { expect, test } from "bun:test"
-import { toDirectory, toHostEvent, toTurns } from "../src/server/mapping"
+import {
+	toCooldowns,
+	toDirectory,
+	toHostEvent,
+	toTurns,
+} from "../src/server/mapping"
+
+test("toCooldowns keeps finite numbers and survives any stored shape", () => {
+	expect(
+		toCooldowns({ "p/a": 5, "p/b": "x", "p/c": null, "p/d": Number.NaN }),
+	).toEqual({ "p/a": 5 })
+	for (const bad of [undefined, null, "s", 3, [1, 2]])
+		expect(toCooldowns(bad)).toEqual({})
+})
 
 test("toHostEvent maps a well-formed event", () => {
 	expect(

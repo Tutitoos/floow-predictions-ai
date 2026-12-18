@@ -21,6 +21,15 @@ export function toDirectory(session: unknown): string | undefined {
 	return typeof d === "string" ? d : undefined
 }
 
+/** Stored cooldowns are external data too: keep finite numbers only. */
+export function toCooldowns(raw: unknown): Record<string, number> {
+	const out: Record<string, number> = {}
+	if (typeof raw !== "object" || raw === null || Array.isArray(raw)) return out
+	for (const [k, v] of Object.entries(raw))
+		if (typeof v === "number" && Number.isFinite(v)) out[k] = v
+	return out
+}
+
 /** Keeps user/assistant TEXT only: no tool, reasoning or other message kinds. */
 export function toTurns(messages: unknown): Turn[] {
 	const turns: Turn[] = []

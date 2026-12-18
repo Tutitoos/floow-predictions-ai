@@ -2,7 +2,12 @@ import { Plugin } from "@opencode/plugin"
 import { parseOptions } from "./core/options"
 import type { Suggestion } from "./core/types"
 import { Predictions } from "./rpc"
-import { toDirectory, toHostEvent, toTurns } from "./server/mapping"
+import {
+	toCooldowns,
+	toDirectory,
+	toHostEvent,
+	toTurns,
+} from "./server/mapping"
 import { type Host, type Predictor, startPredictor } from "./server/predictor"
 
 const variants: Record<string, string> = {
@@ -11,6 +16,8 @@ const variants: Record<string, string> = {
 	"openai/gpt-6.1-terra-fast": "none",
 	"claude-agent/haiku": "low",
 }
+
+const COOLDOWN_KEY = "cooldowns"
 
 const EVENT_TYPES = [
 	"session.execution.started",
@@ -68,6 +75,12 @@ export default Plugin.define({
 
 		const host: Host = {
 			directory: ctx.location.directory,
+			cooldowns: {
+				async load() {
+					return toCooldowns(await ctx.storage.get(COOLDOWN_KEY))
+				},
+				save: (entries) => ctx.storage.set(COOLDOWN_KEY, entries),
+			},
 			async *events(signal) {
 				for await (const e of ctx.event.subscribe({
 					types: EVENT_TYPES,

@@ -17,8 +17,15 @@ export type HostEvent = {
 	directory?: string
 }
 
+/** Survives restarts: model key to the epoch ms until which it is skipped. */
+export interface CooldownStore {
+	load(): Promise<Record<string, number>>
+	save(entries: Record<string, number>): Promise<void>
+}
+
 export interface Host {
 	directory: string
+	cooldowns?: CooldownStore
 	events(signal: AbortSignal): AsyncIterable<HostEvent>
 	sessionDirectory(
 		sessionID: string,
@@ -124,6 +131,31 @@ export function startPredictor(host: Host, options: Options): Predictor {
 	const counters = new Map<string, number>()
 	const exhausted = new Map<string, number>()
 
+	const key = (m: ModelRef) => `${m.providerID}/${m.id}`
+	// Only entries for configured models that have not expired yet are kept.
+	const snapshot = (): Record<string, number> => {
+		const now = Date.now()
+		const out: Record<string, number> = {}
+		for (const m of options.models) {
+			const until = exhausted.get(key(m))
+			if (until !== undefined && until > now) out[key(m)] = until
+		}
+		return out
+	}
+	const loaded: Promise<void> = host.cooldowns
+		? host.cooldowns.load().then(
+				(entries) => {
+					const stored = new Map(Object.entries(entries))
+					for (const m of options.models) {
+						const until = stored.get(key(m))
+						if (typeof until === "number" && Number.isFinite(until))
+							exhausted.set(key(m), Math.max(until, exhausted.get(key(m)) ?? 0))
+					}
+				},
+				(e) => warn("cooldown load failed", e),
+			)
+		: Promise.resolve()
+
 	const log: Host["log"] = (level, msg, meta) => {
 		if (level === "debug" && !options.debug) return
 		try {
@@ -171,8 +203,8 @@ export function startPredictor(host: Host, options: Options): Predictor {
 			return
 		}
 		const prompt = buildPrompt(transcript, options.maxSuggestionChars)
+		await loaded
 		const now = Date.now()
-		const key = (m: ModelRef) => `${m.providerID}/${m.id}`
 		const usable = options.models.filter(
 			(m) => (exhausted.get(key(m)) ?? 0) <= now,
 		)
@@ -186,10 +218,18 @@ export function startPredictor(host: Host, options: Options): Predictor {
 			signal,
 			Math.floor(options.timeoutMs / models.length),
 		)
+		let cooled = false
 		for (const a of result.attempts) {
 			const cooldown = a.reason && COOLDOWN_MS.get(a.reason)
-			if (cooldown) exhausted.set(key(a.model), now + cooldown)
+			if (cooldown) {
+				exhausted.set(key(a.model), now + cooldown)
+				cooled = true
+			}
 		}
+		if (cooled)
+			host.cooldowns
+				?.save(snapshot())
+				.catch((e) => warn("cooldown save failed", e))
 		if (options.debug) {
 			for (const [index, attempt] of result.attempts.entries()) {
 				log("debug", "attempt", {
