@@ -91,9 +91,15 @@ Other measures:
 
 ## Known limitations
 
-- The TUI behavior of Tab with no ghost text was not observed live in the TUI; it is covered by unit tests only.
+- In a terminal emulator, Tab with no ghost text did nothing visible (no text inserted, no error) and the ghost was cleared by a session switch, restored on return, and dropped on a server restart. Permission or form prompts shown while a ghost is pending were not observed.
+- The local OpenCode service reloads the plugin when its files change. Editing it while the service runs can load a half-updated module and leave the server plugin failed until you run `opencode service restart`.
+- The first model call after a service restart can fail with `ModelNotFoundError` while the catalog warms up; the chain simply moves to the next model.
 - The ghost text in the TUI is the editor placeholder, so it depends on the host not overwriting it (it is repainted on every frame).
 - The process-wide cap of 8 and the one-run-per-session claim live on `globalThis`, but the cap is not shared across duplicate copies of the module that were loaded separately.
+
+## License
+
+MIT, see `LICENSE`.
 
 ## Development
 
