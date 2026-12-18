@@ -78,6 +78,7 @@ This is pattern matching and will not catch every secret.
 Other measures:
 
 - The transcript is wrapped in `<transcript>` tags and the prompt tells the model it is untrusted data. Fence tags inside the transcript are broken so it cannot close the fence.
+- The prompt tells the model to agree only to harmless steps (run tests, show a diff) and never to destructive, irreversible, costly, public or credential-related ones. This is a prompt rule, not a guarantee: `bun bench/consent.ts [provider/model[:variant]] [runs]` scores a model on 14 scenarios against the real API, and Tab only inserts text, so nothing is ever sent for you.
 - Model output is reduced to one clean line (ANSI, control and bidi characters removed, wrapping quotes and a `User:` prefix removed) and cut at `maxSuggestionChars`.
 - Nothing is submitted automatically. Tab only inserts text into the composer.
 - Logs go to stderr and contain metadata only, never transcript or suggestion text.
