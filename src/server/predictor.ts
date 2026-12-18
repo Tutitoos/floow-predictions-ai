@@ -55,6 +55,9 @@ const CLEAR_EVENTS: ReadonlySet<string> = new Set([
 ])
 const MAX_IN_FLIGHT = 8
 const MAX_TURN_COUNTERS = 1000
+// A model that reports an exhausted quota is skipped for this long, then probed again.
+const QUOTA_COOLDOWN_MS = 60 * 60 * 1000
+const QUOTA_REASONS: ReadonlySet<string> = new Set(["free_tier_quota", "quota"])
 
 // Process-wide cap on generations. Excess runs wait in FIFO order; an aborted waiter leaves the queue.
 class Slots {
@@ -114,6 +117,7 @@ export function startPredictor(host: Host, options: Options): Predictor {
 	const loop = new AbortController()
 	const chains = new Map<string, Promise<void>>()
 	const counters = new Map<string, number>()
+	const exhausted = new Map<string, number>()
 
 	const log: Host["log"] = (level, msg, meta) => {
 		if (level === "debug" && !options.debug) return
@@ -162,13 +166,24 @@ export function startPredictor(host: Host, options: Options): Predictor {
 			return
 		}
 		const prompt = buildPrompt(transcript, options.maxSuggestionChars)
+		const now = Date.now()
+		const key = (m: ModelRef) => `${m.providerID}/${m.id}`
+		const usable = options.models.filter(
+			(m) => (exhausted.get(key(m)) ?? 0) <= now,
+		)
+		// If every model is cooling down, probe them all rather than predict nothing.
+		const models = usable.length > 0 ? usable : options.models
 		const result = await runChain(
-			options.models,
+			models,
 			(model, s) => host.generate(prompt, model, s),
 			(raw) => parseSuggestion(raw, options.maxSuggestionChars),
 			signal,
-			Math.floor(options.timeoutMs / options.models.length),
+			Math.floor(options.timeoutMs / models.length),
 		)
+		for (const a of result.attempts) {
+			if (a.reason && QUOTA_REASONS.has(a.reason))
+				exhausted.set(key(a.model), now + QUOTA_COOLDOWN_MS)
+		}
 		if (options.debug) {
 			for (const [index, attempt] of result.attempts.entries()) {
 				log("debug", "attempt", {

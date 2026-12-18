@@ -532,6 +532,43 @@ test("debug explains each fallback without leaking provider or prompt text", asy
 	expect(JSON.stringify(f.logs)).not.toContain("secret")
 })
 
+test("a model with exhausted quota is skipped on later turns", async () => {
+	const calls: string[] = []
+	const f = fakeHost({
+		generate: async (_, model) => {
+			calls.push(model.id)
+			if (model.id === "a")
+				throw { message: "generate_content_free_tier_requests" }
+			return "hola"
+		},
+	})
+	const models = ["a", "b"].map((id) => ({ providerID: "p", id }))
+	const p = start(f.host, opts({ models }))
+	f.push(ok("q1", "/a"))
+	await p.idle()
+	f.push(ok("q2", "/a"))
+	await p.idle()
+	expect(calls).toEqual(["a", "b", "b"])
+})
+
+test("a transient error does not cool a model down", async () => {
+	const calls: string[] = []
+	const f = fakeHost({
+		generate: async (_, model) => {
+			calls.push(model.id)
+			if (model.id === "a") throw new Error("boom")
+			return "hola"
+		},
+	})
+	const models = ["a", "b"].map((id) => ({ providerID: "p", id }))
+	const p = start(f.host, opts({ models }))
+	f.push(ok("t1", "/a"))
+	await p.idle()
+	f.push(ok("t2", "/a"))
+	await p.idle()
+	expect(calls).toEqual(["a", "b", "a", "b"])
+})
+
 test("debug off keeps failed attempts silent", async () => {
 	const f = fakeHost({
 		generate: async () => Promise.reject(new Error("secret")),
