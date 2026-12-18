@@ -12,7 +12,6 @@ export function buildTranscript(
 		start--
 		if (turns[start]?.role === "user") seen++
 	}
-	if (seen < opts.contextTurns) start = 0
 
 	const cap = Math.max(
 		1,
@@ -21,11 +20,22 @@ export function buildTranscript(
 	const lines: string[] = []
 	for (const t of turns.slice(start)) {
 		let s = redactSecrets(t.text).replace(/\s+/g, " ").trim()
+		if (s === "") continue
 		if (s.length > cap) {
-			s =
-				t.role === "user"
-					? `${s.slice(0, cap - 1)}…`
-					: `…${s.slice(s.length - (cap - 1))}`
+			// Never cut inside a surrogate pair.
+			const isLow = (i: number) => {
+				const c = s.charCodeAt(i)
+				return c >= 0xdc00 && c <= 0xdfff
+			}
+			if (t.role === "user") {
+				let end = cap - 1
+				if (isLow(end)) end--
+				s = `${s.slice(0, end)}…`
+			} else {
+				let from = s.length - (cap - 1)
+				if (isLow(from)) from++
+				s = `…${s.slice(from)}`
+			}
 		}
 		lines.push(`${t.role === "user" ? "User" : "Assistant"}: ${s}`)
 	}

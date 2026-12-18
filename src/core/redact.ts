@@ -1,13 +1,14 @@
 const REDACTED = "[REDACTED]"
 
-// Order matters. All quantifiers are bounded by disjoint delimiters, so matching is linear.
+// Order matters. Linear: every match can only start at a run start (lookbehind) or a fixed literal,
+// and an unterminated PEM block consumes to end of input, so no start is rescanned.
 const PATTERNS: readonly (readonly [RegExp, string])[] = [
 	[
-		/-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z ]*PRIVATE KEY-----/g,
+		/-----BEGIN [A-Z ]*PRIVATE KEY-----(?:[\s\S]*?-----END [A-Z ]*PRIVATE KEY-----|[\s\S]*$)/g,
 		REDACTED,
 	],
 	[
-		/\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}/g,
+		/(?<![A-Za-z0-9_-])eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}/g,
 		REDACTED,
 	],
 	[/sk-[A-Za-z0-9_-]{16,}/g, REDACTED],
@@ -16,7 +17,7 @@ const PATTERNS: readonly (readonly [RegExp, string])[] = [
 	[/xox[abprs]-[A-Za-z0-9-]{10,}/g, REDACTED],
 	[/(Bearer\s+)[A-Za-z0-9._~+/-]{16,}=*/g, `$1${REDACTED}`],
 	[
-		/\b(password|passwd|secret|token|api[_-]?key)\s*[:=]\s*\S+/gi,
+		/(?<![\w-])([\w-]*(?:password|passwd|secret|token|api[_-]?key))"?\s*[:=]\s*(?:"[^"]*"|'[^']*'|\S+)/gi,
 		`$1=${REDACTED}`,
 	],
 ]

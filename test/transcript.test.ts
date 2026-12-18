@@ -40,11 +40,34 @@ test("leaves clean text untouched", () => {
 	expect(redactSecrets("nada secreto aquí")).toBe("nada secreto aquí")
 })
 
-test("redaction is linear-time on adversarial input", () => {
-	const start = performance.now()
-	redactSecrets("sk-".repeat(200_000 / 3))
-	expect(performance.now() - start).toBeLessThan(200)
+test("redacts an unterminated PEM block to end of input", () => {
+	expect(redactSecrets("x -----BEGIN PRIVATE KEY-----\nMIIEvQIBADANBg")).toBe(
+		"x [REDACTED]",
+	)
 })
+
+test("redacts quoted and prefixed credentials", () => {
+	expect(redactSecrets("access_token=abc123 ok")).toBe(
+		"access_token=[REDACTED] ok",
+	)
+	expect(redactSecrets('{"password": "my secret pass", "a": 1}')).toBe(
+		'{"password=[REDACTED], "a": 1}',
+	)
+})
+
+// Sizes chosen so a quadratic regex would take seconds; linear takes milliseconds.
+const adversarial: [string, string][] = [
+	["sk-", "sk-".repeat(70_000)],
+	["PEM BEGIN without END", "-----BEGIN PRIVATE KEY-----".repeat(20_000)],
+	["JWT eyJ-", "eyJ-".repeat(100_000)],
+	["key-prefix run", "a-".repeat(100_000)],
+]
+for (const [name, input] of adversarial)
+	test(`redaction is linear-time: ${name}`, () => {
+		const start = performance.now()
+		redactSecrets(input)
+		expect(performance.now() - start).toBeLessThan(250)
+	})
 
 test("keeps the last contextTurns turns", () => {
 	const turns = [
@@ -87,6 +110,40 @@ test("redacts before building and collapses whitespace", () => {
 		"User: key [REDACTED]",
 	)
 	expect(buildTranscript([u("a \n\t b")], opts)).toBe("User: a b")
+})
+
+test("keeps a leading assistant message and tolerates large contextTurns", () => {
+	expect(
+		buildTranscript([a("x"), u("y")], {
+			contextTurns: 9,
+			maxContextChars: 4000,
+		}),
+	).toBe("Assistant: x\nUser: y")
+	expect(
+		buildTranscript([a("x"), u("y"), a("z")], {
+			contextTurns: 1,
+			maxContextChars: 4000,
+		}),
+	).toBe("User: y\nAssistant: z")
+})
+
+test("skips messages empty after trimming", () => {
+	expect(buildTranscript([u("  \n"), a("hi")], opts)).toBe("Assistant: hi")
+})
+
+test("truncation never splits a surrogate pair", () => {
+	// cap = 4: head cut at 3 lands between the halves of 😀
+	const head = buildTranscript([u("ab😀cd")], {
+		contextTurns: 1,
+		maxContextChars: 8,
+	})
+	expect(head).toBe("User: ab…")
+	// tail cut starts at the low half of 😀
+	const tail = buildTranscript([a("ab😀cd")], {
+		contextTurns: 1,
+		maxContextChars: 8,
+	})
+	expect(tail).toBe("Assistant: …cd")
 })
 
 test("empty input gives empty transcript", () => {
