@@ -122,6 +122,19 @@ export function createGhostController(io: GhostIO) {
 			}
 			if (my === token && s) apply(r.serverID, s)
 		},
+		// Fail-closed exit for a client that can no longer trust its editor: forget the suggestion
+		// and its turn so neither Tab nor a refetch can bring it back.
+		drop() {
+			token++
+			if (current)
+				consume(
+					current.serverID,
+					current.suggestion.sessionID,
+					current.suggestion.turn,
+				)
+			current = undefined
+			clear()
+		},
 		hasSuggestion: () => current !== undefined,
 		canAccept: () => shown !== undefined && wanted() === shown,
 		accept() {

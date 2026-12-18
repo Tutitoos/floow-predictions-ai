@@ -38,7 +38,11 @@ export default Plugin.define({
 		// Single owner of `painted`: the painter has one `original` slot, so the previous editor is
 		// always restored before another one is painted.
 		function paint(ed: EditorLike | undefined) {
-			if (painted && painted !== ed) painter.restore(painted)
+			if (painted && painted !== ed) {
+				try {
+					painter.restore(painted)
+				} catch {} // a destroyed previous editor must not block the next one
+			}
 			painted = ed
 			if (ed) painter.paint(ed, ghost)
 		}
@@ -130,6 +134,7 @@ export default Plugin.define({
 				if (ed !== lastEditor) {
 					lastEditor = ed
 					lastText = undefined
+					// paint() tolerates a destroyed previous editor, so onFocusChanged always runs.
 					paint(ed)
 					controller.onFocusChanged()
 				}
@@ -144,8 +149,15 @@ export default Plugin.define({
 				}
 				if (ed && ghost !== undefined) painter.paint(ed, ghost)
 			} catch {
-				// A throwing host getter must not escape the render loop: leave no ghost.
+				// A throwing host getter must not escape the render loop: no ghost, and nothing
+				// left for Tab to insert. Every step is isolated so this block cannot throw.
 				ghost = undefined
+				try {
+					controller.drop()
+				} catch {}
+				try {
+					if (painted) painter.restore(painted)
+				} catch {}
 				painted = undefined
 			}
 		}
