@@ -6,7 +6,12 @@ const a: ModelRef = { providerID: "p", id: "a" }
 const b: ModelRef = { providerID: "p", id: "b" }
 const accept = (raw: string) => (raw === "NONE" ? undefined : raw)
 const run = (g: Generate, signal = new AbortController().signal) =>
-	runChain([a, b], g, accept, { timeoutMs: 20, signal })
+	runChain(
+		[a, b],
+		g,
+		accept,
+		AbortSignal.any([signal, AbortSignal.timeout(20)]),
+	)
 const outcomes = (r: { attempts: { outcome: string }[] }) =>
 	r.attempts.map((t) => t.outcome)
 
@@ -38,7 +43,7 @@ test("rejected accept is an error attempt", async () => {
 		() => {
 			throw new Error("bad")
 		},
-		{ timeoutMs: 20, signal: new AbortController().signal },
+		new AbortController().signal,
 	)
 	expect(outcomes(r)).toEqual(["error"])
 })
@@ -48,20 +53,20 @@ test("unacceptable output is empty and falls back", async () => {
 	expect(outcomes(r)).toEqual(["empty", "ok"])
 })
 
-test("timeout aborts the attempt signal and tries next", async () => {
+test("expiry aborts the attempt without starting another model", async () => {
 	let seen: AbortSignal | undefined
 	const r = await run((m, s) => {
 		if (m.id === "b") return Promise.resolve("vale")
 		seen = s
 		return new Promise<string>(() => {})
 	})
-	expect(outcomes(r)).toEqual(["timeout", "ok"])
+	expect(outcomes(r)).toEqual(["timeout"])
 	expect(seen?.aborted).toBe(true)
 })
 
 test("generate ignoring its signal cannot hang the chain", async () => {
 	const r = await run(() => new Promise<string>(() => {}))
-	expect(outcomes(r)).toEqual(["timeout", "timeout"])
+	expect(outcomes(r)).toEqual(["timeout"])
 	expect(r.text).toBeUndefined()
 })
 

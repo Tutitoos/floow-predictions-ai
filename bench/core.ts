@@ -1,3 +1,4 @@
+import { DEFAULTS as opts } from "../src/core/options"
 import { buildPrompt } from "../src/core/prompt"
 import { parseSuggestion } from "../src/core/sanitize"
 import { buildTranscript } from "../src/core/transcript"
@@ -6,7 +7,6 @@ import type { Turn } from "../src/core/types"
 const WARMUP = 500
 const RUNS = 5000
 const LIMIT_US = 1000
-const opts = { contextTurns: 3, maxContextChars: 4000, maxSuggestionChars: 200 }
 
 const SECRETS = [
 	"sk-abcdefghijklmnopqrstuvwxyz012345",

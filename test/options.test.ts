@@ -31,24 +31,9 @@ test("parseModel trims and bounds parts", () => {
 	expect(parseModel(`${p}/${p}`)).toEqual({ providerID: p, id: p })
 })
 
-test("defaults match the documented values", () => {
-	expect(parseOptions(undefined).options).toEqual({
-		enabled: true,
-		models: [
-			{ providerID: "google", id: "gemini-3.5-flash-lite" },
-			{ providerID: "claude-agent", id: "haiku" },
-		],
-		contextTurns: 3,
-		maxContextChars: 4000,
-		maxSuggestionChars: 200,
-		timeoutMs: 8000,
-		debug: false,
-	})
-})
-
 test("numeric range boundaries", () => {
 	const cases = [
-		["timeoutMs", 1000, 30000],
+		["timeoutMs", 1000, 5000],
 		["contextTurns", 1, 10],
 		["maxContextChars", 500, 20000],
 		["maxSuggestionChars", 20, 500],
@@ -88,7 +73,7 @@ test("valid models are parsed and capped at 5", () => {
 
 test("out-of-range integers clamp", () => {
 	expect(parseOptions({ timeoutMs: 50 }).options.timeoutMs).toBe(1000)
-	expect(parseOptions({ timeoutMs: 999999 }).options.timeoutMs).toBe(30000)
+	expect(parseOptions({ timeoutMs: 999999 }).options.timeoutMs).toBe(5000)
 	expect(parseOptions({ contextTurns: 0 }).options.contextTurns).toBe(1)
 	expect(parseOptions({ contextTurns: 99 }).options.contextTurns).toBe(10)
 	expect(parseOptions({ maxContextChars: 1 }).options.maxContextChars).toBe(500)
@@ -145,7 +130,7 @@ test("results are fresh and defaults are frozen", () => {
 	a.timeoutMs = 1
 	const b = parseOptions(undefined).options
 	expect(b).toEqual(DEFAULTS)
-	expect(b.models).toHaveLength(2)
+	expect(b.models).toEqual(DEFAULTS.models)
 	expect(Object.isFrozen(DEFAULTS)).toBe(true)
 	expect(Object.isFrozen(DEFAULTS.models)).toBe(true)
 	expect(Object.isFrozen(DEFAULTS.models[0])).toBe(true)

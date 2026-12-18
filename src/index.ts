@@ -79,7 +79,14 @@ export default Plugin.define({
 			},
 			async generate(prompt, model, signal) {
 				const r = await ctx.experimental.generate.text(
-					{ model: { providerID: model.providerID, id: model.id }, prompt },
+					{
+						model:
+							model.providerID === "google" &&
+							model.id === "gemini-2.5-flash-lite"
+								? { ...model, variant: "none" }
+								: model,
+						prompt,
+					},
 					{ signal },
 				)
 				return r.text

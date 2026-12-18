@@ -12,15 +12,11 @@ export async function runChain(
 	models: readonly ModelRef[],
 	generate: Generate,
 	accept: (raw: string) => string | undefined,
-	opts: { timeoutMs: number; signal: AbortSignal },
+	signal: AbortSignal,
 ): Promise<{ text?: string; model?: ModelRef; attempts: Attempt[] }> {
 	const attempts: Attempt[] = []
 	for (const model of models) {
-		if (opts.signal.aborted) break
-		const signal = AbortSignal.any([
-			opts.signal,
-			AbortSignal.timeout(opts.timeoutMs),
-		])
+		if (signal.aborted) break
 		const start = performance.now()
 		const { promise: aborted, reject } = Promise.withResolvers<never>()
 		const onAbort = () => reject(signal.reason)
@@ -34,8 +30,7 @@ export async function runChain(
 			text = accept(raw)
 			outcome = text === undefined ? "empty" : "ok"
 		} catch {
-			const timedOut =
-				!opts.signal.aborted && signal.reason?.name === "TimeoutError"
+			const timedOut = signal.reason?.name === "TimeoutError"
 			outcome = timedOut ? "timeout" : "error"
 		} finally {
 			signal.removeEventListener("abort", onAbort)

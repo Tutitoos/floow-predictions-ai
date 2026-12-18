@@ -22,18 +22,17 @@ export function parseModel(s: string): ModelRef | undefined {
 }
 
 const defaultModels: ModelRef[] = [
-	freezeModel({ providerID: "google", id: "gemini-3.5-flash-lite" }),
-	freezeModel({ providerID: "claude-agent", id: "haiku" }),
+	freezeModel({ providerID: "google", id: "gemini-2.5-flash-lite" }),
 ]
 Object.freeze(defaultModels)
 
 export const DEFAULTS: Readonly<Options> = Object.freeze({
 	enabled: true,
 	models: defaultModels,
-	contextTurns: 3,
-	maxContextChars: 4000,
+	contextTurns: 2,
+	maxContextChars: 2000,
 	maxSuggestionChars: 200,
-	timeoutMs: 8000,
+	timeoutMs: 5000,
 	debug: false,
 })
 
@@ -41,7 +40,7 @@ const NUMERIC = [
 	["contextTurns", 1, 10],
 	["maxContextChars", 500, 20000],
 	["maxSuggestionChars", 20, 500],
-	["timeoutMs", 1000, 30000],
+	["timeoutMs", 1000, DEFAULTS.timeoutMs],
 ] as const
 
 const isRecord = (v: unknown): v is Record<string, unknown> =>

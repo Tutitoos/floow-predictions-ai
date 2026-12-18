@@ -155,6 +155,7 @@ export function startPredictor(host: Host, options: Options): Predictor {
 		signal: AbortSignal,
 	): Promise<void> {
 		const turns = await host.context(sessionID, signal)
+		if (signal.aborted) return
 		const transcript = buildTranscript(turns, options)
 		if (transcript === "") {
 			log("debug", "outcome", { outcome: "no-context", turn })
@@ -165,7 +166,7 @@ export function startPredictor(host: Host, options: Options): Predictor {
 			options.models,
 			(model, s) => host.generate(prompt, model, s),
 			(raw) => parseSuggestion(raw, options.maxSuggestionChars),
-			{ timeoutMs: options.timeoutMs, signal },
+			signal,
 		)
 		const last = result.attempts.at(-1)
 		const ms = Math.round(result.attempts.reduce((t, a) => t + a.ms, 0))
@@ -242,7 +243,12 @@ export function startPredictor(host: Host, options: Options): Predictor {
 		if (event.directory !== undefined && event.directory !== host.directory)
 			return
 		const turn = nextTurn(sessionID)
-		const { token, signal } = gate.start(sessionID) // aborts the previous run right away
+		const { token, signal: turnSignal } = gate.start(sessionID)
+		// Queueing, context and every model share one deadline.
+		const signal = AbortSignal.any([
+			turnSignal,
+			AbortSignal.timeout(options.timeoutMs),
+		])
 		enqueue(sessionID, () => run(event, sessionID, turn, token, signal))
 	}
 

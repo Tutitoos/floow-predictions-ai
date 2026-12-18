@@ -152,6 +152,21 @@ afterEach(() => {
 	process.off("unhandledRejection", onUnhandled)
 })
 
+test("context fetching spends the same deadline as prediction", async () => {
+	const f = fakeHost({
+		context: async () => {
+			await sleep(40)
+			return TURNS
+		},
+	})
+	const p = start(f.host, opts({ timeoutMs: 10 }))
+	f.push(ok("slow-context", "/a"))
+	await p.idle()
+	expect(f.prompts).toEqual([])
+	expect(f.emitted).toEqual([])
+	expect(p.latest("slow-context")).toBeUndefined()
+})
+
 test("succeeded turn generates with the built prompt, emits turn 1 and stores it", async () => {
 	const f = fakeHost()
 	const p = start(f.host)
