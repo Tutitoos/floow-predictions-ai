@@ -57,6 +57,18 @@ test("drop forgets the suggestion: no ghost, no Tab, no re-show of the same turn
 	c.onEvent(sug(2, "next"))
 	expect(c.canAccept()).toBe(true)
 })
+test("a cleared that arrives while latest is in flight discards the fetched suggestion", async () => {
+	const fetched = Promise.withResolvers<Suggestion | undefined>()
+	const { c, calls } = setup({ latest: () => fetched.promise })
+	const route = c.onRouteChanged()
+	c.onEvent({ kind: "cleared", serverID: "l", sessionID: "s" })
+	fetched.resolve({ sessionID: "s", turn: 1, text: "stale" })
+	await route
+	expect(calls).toEqual([])
+	expect(c.canAccept()).toBe(false)
+	c.onEvent(sug(2, "fresh"))
+	expect(calls).toEqual(["set:fresh"])
+})
 test("drop with nothing held does nothing", () => {
 	const { c, calls } = setup()
 	c.drop()

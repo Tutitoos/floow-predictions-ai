@@ -98,6 +98,8 @@ export function createGhostController(io: GhostIO) {
 			if (e.kind === "suggestion") return apply(e.serverID, e.suggestion)
 			const r = io.routed()
 			if (!r || r.serverID !== e.serverID || r.sessionID !== e.sessionID) return
+			// A fetch started before this event may carry the entry that was just cleared.
+			token++
 			consume(
 				e.serverID,
 				e.sessionID,
