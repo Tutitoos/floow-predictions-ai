@@ -13,12 +13,14 @@ const STATUSES: ReadonlySet<string> = new Set([
 	"disabled",
 ])
 
-/** The RPC result is external data: anything unexpected means the call did not work. */
+/**
+ * The RPC result is external data: anything unexpected means the call did not work.
+ * Runs in the desktop plugin sandbox, which has no `Reflect`.
+ */
 export function parsePredictStatus(raw: unknown): PredictStatus | undefined {
-	const status =
-		typeof raw === "object" && raw !== null
-			? Reflect.get(raw, "status")
-			: undefined
+	if (typeof raw !== "object" || raw === null || !("status" in raw))
+		return undefined
+	const { status } = raw
 	return typeof status === "string" && STATUSES.has(status)
 		? (status as PredictStatus)
 		: undefined
