@@ -1,8 +1,14 @@
 import { expect, test } from "bun:test"
-import { parseLatest, parseRpcEvent } from "../src/core/rpc-event"
+import { parseLatest, parseRpcEvent, rpcOutput } from "../src/core/rpc-event"
 
 const P = "rpc.floow-predictions-ai."
 const good = { sessionID: "s1", turn: 2, text: "run the tests" }
+
+test("rpcOutput unwraps the desktop reply envelope and nothing else", () => {
+	expect(rpcOutput({ output: { status: "busy" } })).toEqual({ status: "busy" })
+	for (const bad of [undefined, null, "x", 3, { status: "busy" }])
+		expect(rpcOutput(bad)).toBeUndefined()
+})
 
 test("accepts a suggestion under data", () =>
 	expect(
