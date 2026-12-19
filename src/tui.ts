@@ -1,5 +1,10 @@
 import { Plugin } from "@opencode/plugin/tui"
 import { createGhostController } from "./core/controller"
+import {
+	type PredictStatus,
+	parsePredictStatus,
+	predictNotice,
+} from "./core/predict"
 import { parseLatest, parseRpcEvent } from "./core/rpc-event"
 import { Predictions } from "./rpc"
 import { isPromptEditor } from "./tui/editor"
@@ -85,6 +90,24 @@ export default Plugin.define({
 		// The async entry points reject only when the host objects throw: fail closed.
 		const quiet = (p: Promise<void>) => {
 			p.catch(() => {})
+		}
+
+		// `/predict`: ask the server now. The ghost arrives through the usual suggestion event; only a
+		// miss needs a notice. Never rejects.
+		async function predictNow(): Promise<void> {
+			const id = sessionID()
+			if (disposed || id === undefined) return
+			let status: PredictStatus | undefined
+			try {
+				status = parsePredictStatus(await rpc.predict({ sessionID: id }))
+			} catch {
+				status = undefined
+			}
+			const notice = predictNotice(status)
+			if (disposed || !notice) return
+			try {
+				context.ui.toast.show(notice)
+			} catch {}
 		}
 
 		const offs: (() => void)[] = []
@@ -178,6 +201,23 @@ export default Plugin.define({
 								bind: "tab",
 								enabled: () => !disposed && controller.canAccept(),
 								run: () => (controller.accept() ? undefined : false),
+							},
+						],
+					}))
+					// The host registers its own palette and slash commands in a global layer: in the
+					// default (base) mode they vanish while the palette or a dialog is open.
+					context.keymap.layer(() => ({
+						mode: "global",
+						commands: [
+							{
+								id: "floow-predictions-ai.predict",
+								title: "Predict my next message",
+								description: "Run a prediction now if none is being generated",
+								slash: { name: "predict" },
+								palette: true,
+								bind: false,
+								enabled: () => !disposed,
+								run: () => predictNow(),
 							},
 						],
 					}))

@@ -1,12 +1,17 @@
 import plugin from "@opencode/plugin"
 import { createGhostController } from "../../src/core/controller"
+import {
+	type PredictStatus,
+	parsePredictStatus,
+	predictNotice,
+} from "../../src/core/predict"
 import { parseLatest, parseRpcEvent } from "../../src/core/rpc-event"
 
 const RPC_ID = "floow-predictions-ai"
 
 // Thin adapter: every decision lives in the controller.
 module.exports = plugin.defineWindow((ctx) => {
-	const { Server, Composer, Sessions } = ctx.services
+	const { Server, Composer, Sessions, Toast } = ctx.services
 
 	const controller = createGhostController({
 		text: () => Composer.Text(),
@@ -56,6 +61,40 @@ module.exports = plugin.defineWindow((ctx) => {
 		hidden: true,
 		enabled: () => controller.canAccept(),
 		run: () => (controller.accept() ? undefined : false),
+	})
+
+	// `/predict`: ask the server now. The ghost arrives through the usual suggestion event; only a
+	// miss needs a notice. Never rejects.
+	async function predictNow(): Promise<void> {
+		const s = Sessions.Routed()
+		if (!s) return
+		let status: PredictStatus | undefined
+		try {
+			const res = await Server.RpcAsync(
+				RPC_ID,
+				"predict",
+				{ sessionID: s.id },
+				{ server: s.serverId, timeout: 15 },
+			)
+			status = res.ok ? parsePredictStatus(res.json) : undefined
+		} catch {
+			status = undefined
+		}
+		const notice = predictNotice(status)
+		if (!notice) return
+		try {
+			if (notice.variant === "error") Toast.Error(notice.message)
+			else Toast.Info(notice.message)
+		} catch {}
+	}
+
+	ctx.AddCommand({
+		id: "predict",
+		title: "Predict my next message",
+		description: "Run a prediction now if none is being generated",
+		slash: { name: "predict" },
+		requiresSession: true,
+		run: () => predictNow(),
 	})
 
 	quiet(controller.onRouteChanged())
