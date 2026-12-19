@@ -5,13 +5,17 @@ import {
 	parsePredictStatus,
 	predictNotice,
 } from "../../src/core/predict"
-import { parseLatest, parseRpcEvent } from "../../src/core/rpc-event"
+import { parseLatest, parseRpcEvent, rpcOutput } from "../../src/core/rpc-event"
 
 const RPC_ID = "floow-predictions-ai"
 
 // Thin adapter: every decision lives in the controller.
 module.exports = plugin.defineWindow((ctx) => {
 	const { Server, Composer, Sessions, Toast } = ctx.services
+
+	// The plugin instance is per directory: without it the server looks in its own.
+	const directoryOf = (s: { directory: string } | null) =>
+		s ? { directory: s.directory } : {}
 
 	const controller = createGhostController({
 		text: () => Composer.Text(),
@@ -29,9 +33,9 @@ module.exports = plugin.defineWindow((ctx) => {
 				RPC_ID,
 				"latest",
 				{ sessionID },
-				{ server: serverID },
+				{ server: serverID, ...directoryOf(Sessions.Routed()) },
 			)
-			return res.ok ? parseLatest(res.json, sessionID) : undefined
+			return res.ok ? parseLatest(rpcOutput(res.json), sessionID) : undefined
 		},
 	})
 
@@ -74,9 +78,9 @@ module.exports = plugin.defineWindow((ctx) => {
 				RPC_ID,
 				"predict",
 				{ sessionID: s.id },
-				{ server: s.serverId, timeout: 15 },
+				{ server: s.serverId, directory: s.directory, timeout: 15 },
 			)
-			status = res.ok ? parsePredictStatus(res.json) : undefined
+			status = res.ok ? parsePredictStatus(rpcOutput(res.json)) : undefined
 		} catch {
 			status = undefined
 		}

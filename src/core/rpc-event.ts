@@ -50,6 +50,15 @@ export function parseRpcEvent(
 	return undefined
 }
 
+/**
+ * The desktop app wraps an RPC reply as `{output: <reply>}`; the TUI client returns the reply itself.
+ */
+export function rpcOutput(json: unknown): unknown {
+	return typeof json === "object" && json !== null && "output" in json
+		? json.output
+		: undefined
+}
+
 // The `latest` RPC reply; `{text:"",turn:0}` means no suggestion.
 export function parseLatest(
 	raw: unknown,
