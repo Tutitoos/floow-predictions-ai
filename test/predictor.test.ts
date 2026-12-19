@@ -680,6 +680,59 @@ test("expired or unknown stored cooldowns are ignored and a failing store never 
 	)
 })
 
+test("predictNow generates for the last turn, shows it and replaces an earlier suggestion", async () => {
+	let n = 0
+	const f = fakeHost({ generate: async () => `respuesta ${++n}` })
+	const p = start(f.host)
+	f.push(ok("m1", "/a"))
+	await p.idle()
+	expect(p.latest("m1")).toMatchObject({ turn: 1, text: "respuesta 1" })
+	expect(await p.predictNow("m1")).toBe("shown")
+	expect(p.latest("m1")).toMatchObject({ turn: 2, text: "respuesta 2" })
+	expect(f.emitted.at(-1)).toMatchObject({
+		name: "suggestion",
+		data: { turn: 2 },
+	})
+})
+
+test("predictNow while a generation is running answers busy and starts nothing", async () => {
+	const g = gated()
+	const f = fakeHost({ generate: g.generate })
+	const p = start(f.host)
+	f.push(ok("busy", "/a"))
+	await f.whenGenerates(1)
+	expect(await p.predictNow("busy")).toBe("busy")
+	g.release()
+	await p.idle()
+	expect(f.prompts).toHaveLength(1)
+	expect(await p.predictNow("busy")).toBe("shown")
+})
+
+test("predictNow keeps the current suggestion when the model has nothing to say", async () => {
+	let answer = "primera"
+	const f = fakeHost({ generate: async () => answer })
+	const p = start(f.host)
+	f.push(ok("keep", "/a"))
+	await p.idle()
+	answer = "NONE"
+	expect(await p.predictNow("keep")).toBe("none")
+	expect(p.latest("keep")).toMatchObject({ text: "primera" })
+})
+
+test("predictNow answers disabled and generates nothing when the plugin is off", async () => {
+	const f = fakeHost()
+	const p = start(f.host, opts({ enabled: false }))
+	expect(await p.predictNow("off")).toBe("disabled")
+	expect(f.prompts).toEqual([])
+})
+
+test("predictNow ignores a session that belongs to another directory", async () => {
+	const f = fakeHost({ sessionDirectory: async () => "/elsewhere" })
+	const p = start(f.host)
+	expect(await p.predictNow("foreign")).toBe("none")
+	expect(f.prompts).toEqual([])
+})
+
 test("a transient error does not cool a model down", async () => {
 	const calls: string[] = []
 	const f = fakeHost({

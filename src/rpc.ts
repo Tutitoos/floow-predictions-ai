@@ -5,6 +5,26 @@ import { Rpc } from "@opencode/plugin/rpc"
 export const Predictions = Rpc.define({
 	id: "floow-predictions-ai",
 	methods: {
+		predict: {
+			input: {
+				type: "object",
+				properties: {
+					sessionID: {
+						type: "string",
+						minLength: 1,
+						maxLength: 128,
+					},
+				},
+				required: ["sessionID"],
+				additionalProperties: false,
+			},
+			output: {
+				type: "object",
+				properties: { status: { type: "string" } },
+				required: ["status"],
+				additionalProperties: false,
+			},
+		},
 		latest: {
 			input: {
 				type: "object",

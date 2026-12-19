@@ -7,9 +7,13 @@ It works in the TUI (the suggestion is painted through the editor placeholder) a
 ## Architecture
 
 - `src/server/predictor.ts` (entry `src/index.ts`) runs in the opencode server. On `session.execution.succeeded` it generates one suggestion for that session turn, stores it, and emits it.
-- `src/rpc.ts` is the RPC contract: method `latest`, events `suggestion` and `cleared`.
+- `src/rpc.ts` is the RPC contract: methods `latest` and `predict`, events `suggestion` and `cleared`.
 - `src/tui.ts` is the TUI adapter. `gui/src/init.ts` is the desktop adapter. Both are thin: all decisions live in `src/core/controller.ts`.
 - `src/core/` is pure logic (transcript, redaction, prompt, sanitizing, options, model chain, turn gate) and imports no SDK.
+
+## The `/predict` command
+
+`/predict` (TUI and desktop, also in the command palette) asks for a prediction right now. If one is already being generated for the session it only says so. Otherwise it runs the normal model chain over the last completed turn and, if it finds something, **replaces** the current suggestion, so it also works as a retry. When nothing comes back (no model had a suggestion, or the budget ran out) the current suggestion is kept and a short notice says so. Tab accepts as usual; nothing is sent.
 
 ## Install
 

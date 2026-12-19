@@ -21,6 +21,11 @@ export class TurnGate {
 		return { token, signal: ctl.signal }
 	}
 
+	/** True while a generation for this session is queued or running. */
+	busy(sessionID: string): boolean {
+		return this.live.has(sessionID)
+	}
+
 	cancel(sessionID: string): void {
 		this.live
 			.get(sessionID)

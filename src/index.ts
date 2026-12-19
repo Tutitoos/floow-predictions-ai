@@ -19,6 +19,15 @@ const variants: Record<string, string> = {
 
 const COOLDOWN_KEY = "cooldowns"
 
+// RPC input is external data: anything but a string sessionID means "no session".
+const sessionIdOf = (input: unknown): string =>
+	typeof input === "object" &&
+	input !== null &&
+	"sessionID" in input &&
+	typeof input.sessionID === "string"
+		? input.sessionID
+		: ""
+
 const EVENT_TYPES = [
 	"session.execution.started",
 	"session.execution.succeeded",
@@ -43,15 +52,18 @@ export default Plugin.define({
 		// Registered even when disabled, so clients get {text:"",turn:0} rather than a missing-method error.
 		let predictor: Predictor | undefined
 		const registration = await ctx.rpc.register(Predictions, {
+			async predict(input) {
+				const id = sessionIdOf(input)
+				return {
+					status:
+						id === ""
+							? "none"
+							: ((await predictor?.predictNow(id)) ?? "disabled"),
+				}
+			},
 			// "" / 0 means no suggestion.
 			async latest(input) {
-				const id =
-					typeof input === "object" &&
-					input !== null &&
-					"sessionID" in input &&
-					typeof input.sessionID === "string"
-						? input.sessionID
-						: ""
+				const id = sessionIdOf(input)
 				const s = predictor?.latest(id)
 				return { text: s?.text ?? "", turn: s?.turn ?? 0 }
 			},

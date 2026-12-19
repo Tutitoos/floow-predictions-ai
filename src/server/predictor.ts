@@ -1,5 +1,6 @@
 import { setTimeout as sleep } from "node:timers/promises"
 import { runChain } from "../core/chain"
+import type { PredictStatus } from "../core/predict"
 import { buildPrompt } from "../core/prompt"
 import { parseSuggestion } from "../core/sanitize"
 import { buildTranscript } from "../core/transcript"
@@ -48,6 +49,8 @@ export interface Host {
 
 export interface Predictor {
 	latest(sessionID: string): Suggestion | undefined
+	/** Runs a prediction now unless one is already queued or running for the session. */
+	predictNow(sessionID: string): Promise<PredictStatus>
 	stop(): void
 	/** Test hook: resolves once no per-session work is in flight. */
 	idle(): Promise<void>
@@ -121,7 +124,12 @@ const errName = (e: unknown): string => (e instanceof Error ? e.name : typeof e)
 
 export function startPredictor(host: Host, options: Options): Predictor {
 	if (!options.enabled)
-		return { latest: () => undefined, stop() {}, idle: async () => {} }
+		return {
+			latest: () => undefined,
+			predictNow: async () => "disabled",
+			stop() {},
+			idle: async () => {},
+		}
 
 	const store = new SuggestionStore()
 	const gate = new TurnGate()
@@ -346,6 +354,31 @@ export function startPredictor(host: Host, options: Options): Predictor {
 
 	return {
 		latest: (sessionID) => store.get(sessionID),
+		async predictNow(sessionID) {
+			if (gate.busy(sessionID)) return "busy"
+			const turn = nextTurn(sessionID)
+			const { token, signal: turnSignal } = gate.start(sessionID)
+			const signal = AbortSignal.any([
+				turnSignal,
+				AbortSignal.timeout(options.timeoutMs),
+			])
+			const done = Promise.withResolvers<void>()
+			enqueue(sessionID, async () => {
+				try {
+					await run(
+						{ type: "predict", sessionID },
+						sessionID,
+						turn,
+						token,
+						signal,
+					)
+				} finally {
+					done.resolve()
+				}
+			})
+			await done.promise
+			return store.get(sessionID)?.turn === turn ? "shown" : "none"
+		},
 		stop() {
 			loop.abort()
 			gate.cancelAll()
